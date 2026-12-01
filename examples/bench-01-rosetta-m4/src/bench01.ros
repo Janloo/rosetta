@@ -1,0 +1,166 @@
+module bench_01_rosetta
+
+schema RecordStatus = enum[DRAFT, ACTIVE, ARCHIVED]
+
+schema Currency = enum[EUR, USD, GBP]
+
+schema ExportFormat = enum[JSON, CSV]
+
+@table("records")
+schema Record {
+  @pk id: uuid,
+  @unique("uq_records_code") code: str(1..32, ~"^[A-Za-z0-9._-]+$"),
+  title: str(1..120, ~"^.*\\S.*$"),
+  amount: dec(>0),
+  status: RecordStatus,
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time,
+  currency: Currency
+}
+
+schema CreateRecordReq = pick[Record, code, title, amount, currency]
+
+schema UpdateRecordReq = extend[pick[Record, title, amount, currency, status], {expectedVersion: int(>=1)}]
+
+schema ListRecordsQuery {
+  status: opt[RecordStatus],
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+schema ExportRecordReq {
+  format: opt[ExportFormat]
+}
+
+schema HealthRes {
+  status: str(1..8)
+}
+
+schema ExportRecordRes {
+  recordId: uuid,
+  format: ExportFormat,
+  fileName: str(1..255),
+  bytesWritten: int(>=1),
+  exportedAt: time,
+  checksumSha256: str(64..64, ~"^[0-9a-f]{64}$")
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact Record.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/records"
+  body = Http.bind[CreateRecordReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  id = Id.uuid()
+  now = Clock.now()
+  row = {id: id, code: body.code, title: body.title, amount: body.amount, currency: body.currency, status: DRAFT, version: 1, createdAt: now, updatedAt: now}
+  saved = Db.insert[Record]("records", row)
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_CODE", "DB_CONSTRAINT", "Record code already exists", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database insert failed", [])
+  emit Http.reply(201, saved, {Location: "/records/" + id})
+}
+
+artifact Record.List [Http, Db] -> HttpOut {
+  on http GET "/records"
+  q = Http.bind[ListRecordsQuery]("query")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  pageOut = Db.queryPage[Record]("records", {status: q.status}, "created_at DESC, id ASC", q.page, q.size)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database query failed", [])
+  emit Http.reply(200, pageOut)
+}
+
+artifact Record.Get [Http, Db] -> HttpOut {
+  on http GET "/records/{id}"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  found = Db.get[Record]("records", id)
+    | NotFound -> Http.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Record not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  emit Http.reply(200, found)
+}
+
+artifact Record.Update [Http, Db, Clock] -> HttpOut {
+  on http PUT "/records/{id}"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  body = Http.bind[UpdateRecordReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  now = Clock.now()
+  tx = Db.txBegin()
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Could not begin transaction", [])
+  cur = Db.get[Record](tx, "records", id)
+    | NotFound -> Http.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Record not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  notArchived = guard cur.status != ARCHIVED else ArchivedImmutable
+    | ArchivedImmutable -> Http.fail(409, "ARCHIVED_RECORD_IMMUTABLE", "INVARIANT", "Archived record is immutable", [])
+  upd = Db.updateOptimistic[Record](tx, "records", id, body.expectedVersion, {title: body.title, amount: body.amount, currency: body.currency, status: body.status, updatedAt: now})
+    | NotFound -> Http.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Record not found", [])
+    | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Optimistic lock conflict", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database update failed", [])
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Transaction commit conflict", [])
+  emit Http.reply(200, upd)
+}
+
+artifact Record.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/records/{id}"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  del = Db.deleteById("records", id)
+    | NotFound -> Http.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Record not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database delete failed", [])
+  emit Http.empty(204)
+}
+
+artifact Record.Export [Http, Db, Fs, Clock, Codec, Hash] -> HttpOut {
+  on http POST "/records/{id}/export"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  optBody = Http.bindOpt[ExportRecordReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  fmt = match optBody { | Some(r) -> match r.format { | Some(f) -> f | None -> JSON } | None -> JSON }
+  cur = Db.get[Record]("records", id)
+    | NotFound -> Http.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Record not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  exportedAt = Clock.now()
+  fileDoc = {...cur, exportedAt: exportedAt}
+  payload = match fmt { | JSON -> Codec.toJson(fileDoc) | CSV -> Codec.toCsv(fileDoc, ["id", "code", "title", "amount", "currency", "status", "version", "createdAt", "updatedAt", "exportedAt"]) }
+  fileName = match fmt { | JSON -> "record-" + id + ".json" | CSV -> "record-" + id + ".csv" }
+  bytesWritten = Fs.writeAtomic(fileName, payload)
+    | FsIo(errno, msg) -> Http.fail(503, "EXPORT_IO_FAILURE", "FS_IO", "Failed exporting record file", [])
+  checksumSha256 = Hash.sha256Hex(payload)
+  res = {recordId: id, format: fmt, fileName: fileName, bytesWritten: bytesWritten, checksumSha256: checksumSha256, exportedAt: exportedAt}
+  emit Http.reply(200, res)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve [Health.Check, Record.Create, Record.List, Record.Get, Record.Update, Record.Delete, Record.Export]
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Fs = NioFs()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}
+
+topology TestPure {
+  target "jvm:21"
+  serve [Health.Check, Record.Create, Record.List, Record.Get, Record.Update, Record.Delete, Record.Export]
+  bind Http = MemHttp()
+  bind Db = MemDb()
+  bind Fs = MemFs()
+  bind Clock = FixedClock("2026-11-24T08:00:00Z")
+  bind Id = SeqUuid(1)
+}

@@ -1,0 +1,542 @@
+openapi: 3.1.0
+info:
+  title: Rosetta Level-2 Benchmark — RealWorld Conduit + File Export API (M5 v0.2)
+  version: 0.2.0
+  description: >
+    Implementation-agnostic black-box OpenAPI 3.1 Zero-any contract for Milestone M5 (21 endpoints),
+    enforced identically across Rosetta (JVM 21 Target #1) and Baseline #1 (Java 21 / Spring Boot 4.2).
+paths:
+  /health:
+    get:
+      operationId: healthCheck
+      responses:
+        '200':
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthStatus'
+  /api/users:
+    post:
+      operationId: registerUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterUserRequest'
+      responses:
+        '201':
+          description: Registered user with JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '409':
+          $ref: '#/components/responses/ApiError'
+        '422':
+          $ref: '#/components/responses/ApiError'
+  /api/users/login:
+    post:
+      operationId: loginUser
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Authenticated user with JWT
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/ApiError'
+  /api/user:
+    get:
+      operationId: getCurrentUser
+      security: [{ TokenAuth: [] }]
+      responses:
+        '200':
+          description: Current authenticated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/ApiError'
+    put:
+      operationId: updateCurrentUser
+      security: [{ TokenAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateUserRequest'
+      responses:
+        '200':
+          description: Updated user
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserResponse'
+        '401':
+          $ref: '#/components/responses/ApiError'
+        '409':
+          $ref: '#/components/responses/ApiError'
+  /api/profiles/{username}:
+    get:
+      operationId: getProfile
+      parameters:
+        - $ref: '#/components/parameters/UsernameParam'
+      responses:
+        '200':
+          description: Public profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '404':
+          $ref: '#/components/responses/ApiError'
+  /api/profiles/{username}/follow:
+    post:
+      operationId: followProfile
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UsernameParam'
+      responses:
+        '200':
+          description: Followed profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+        '422':
+          $ref: '#/components/responses/ApiError'
+    delete:
+      operationId: unfollowProfile
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/UsernameParam'
+      responses:
+        '200':
+          description: Unfollowed profile
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProfileResponse'
+  /api/articles:
+    post:
+      operationId: createArticle
+      security: [{ TokenAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateArticleRequest'
+      responses:
+        '201':
+          description: Created article
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleResponse'
+        '409':
+          $ref: '#/components/responses/ApiError'
+    get:
+      operationId: listArticles
+      parameters:
+        - name: tag
+          in: query
+          schema: { type: string }
+        - name: author
+          in: query
+          schema: { type: string }
+        - name: favorited
+          in: query
+          schema: { type: string }
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Paginated articles
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticlePageResponse'
+  /api/articles/feed:
+    get:
+      operationId: getFeed
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - name: page
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+        - name: size
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
+      responses:
+        '200':
+          description: Followed authors feed
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticlePageResponse'
+        '401':
+          $ref: '#/components/responses/ApiError'
+  /api/articles/{slug}:
+    get:
+      operationId: getArticle
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      responses:
+        '200':
+          description: Article details
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleResponse'
+        '404':
+          $ref: '#/components/responses/ApiError'
+    put:
+      operationId: updateArticle
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UpdateArticleRequest'
+      responses:
+        '200':
+          description: Updated article
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleResponse'
+        '403':
+          $ref: '#/components/responses/ApiError'
+        '409':
+          $ref: '#/components/responses/ApiError'
+    delete:
+      operationId: deleteArticle
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      responses:
+        '204':
+          description: Deleted article and dependent comments/favorites
+        '403':
+          $ref: '#/components/responses/ApiError'
+  /api/articles/{slug}/favorite:
+    post:
+      operationId: favoriteArticle
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      responses:
+        '200':
+          description: Favorited article
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleResponse'
+    delete:
+      operationId: unfavoriteArticle
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      responses:
+        '200':
+          description: Unfavorited article
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ArticleResponse'
+  /api/articles/{slug}/comments:
+    post:
+      operationId: addComment
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCommentRequest'
+      responses:
+        '201':
+          description: Created comment
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentResponse'
+        '409':
+          $ref: '#/components/responses/ApiError'
+    get:
+      operationId: listComments
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      responses:
+        '200':
+          description: Ordered article comments
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommentListResponse'
+  /api/articles/{slug}/comments/{id}:
+    delete:
+      operationId: deleteComment
+      security: [{ TokenAuth: [] }]
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '204':
+          description: Comment deleted
+        '403':
+          $ref: '#/components/responses/ApiError'
+  /api/tags:
+    get:
+      operationId: listTags
+      responses:
+        '200':
+          description: Distinct sorted tags
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TagListResponse'
+  /api/articles/{slug}/export:
+    post:
+      operationId: exportArticle
+      parameters:
+        - $ref: '#/components/parameters/SlugParam'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ExportArticleRequest'
+      responses:
+        '200':
+          description: Atomic export receipt with SHA-256 digest
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ExportArticleResponse'
+        '422':
+          $ref: '#/components/responses/ApiError'
+        '503':
+          $ref: '#/components/responses/ApiError'
+components:
+  securitySchemes:
+    TokenAuth:
+      type: apiKey
+      in: header
+      name: Authorization
+      description: 'Use "Token <jwt>" or "Bearer <jwt>"'
+  parameters:
+    UsernameParam:
+      name: username
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 40, pattern: '^[A-Za-z0-9._-]+$' }
+    SlugParam:
+      name: slug
+      in: path
+      required: true
+      schema: { type: string, minLength: 1, maxLength: 140, pattern: '^[a-z0-9-]+$' }
+  responses:
+    ApiError:
+      description: Typed error envelope
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+  schemas:
+    HealthStatus:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status: { type: string, enum: [UP] }
+    RegisterUserRequest:
+      type: object
+      additionalProperties: false
+      required: [email, username, password]
+      properties:
+        email: { type: string, format: email, maxLength: 160 }
+        username: { type: string, minLength: 1, maxLength: 40, pattern: '^[A-Za-z0-9._-]+$' }
+        password: { type: string, minLength: 8, maxLength: 128 }
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email: { type: string, format: email, maxLength: 160 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+    UpdateUserRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email, maxLength: 160 }
+        username: { type: string, minLength: 1, maxLength: 40, pattern: '^[A-Za-z0-9._-]+$' }
+        bio: { type: string, maxLength: 500 }
+        image: { type: string, maxLength: 500 }
+        password: { type: string, minLength: 8, maxLength: 128 }
+    UserResponse:
+      type: object
+      additionalProperties: false
+      required: [id, email, username, bio, token]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string, format: email }
+        username: { type: string }
+        bio: { type: string }
+        image: { type: [string, 'null'] }
+        token: { type: string }
+    ProfileResponse:
+      type: object
+      additionalProperties: false
+      required: [username, bio, following]
+      properties:
+        username: { type: string }
+        bio: { type: string }
+        image: { type: [string, 'null'] }
+        following: { type: boolean }
+    CreateArticleRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, body]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        description: { type: string, minLength: 1, maxLength: 300 }
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        tagList:
+          type: array
+          items: { type: string, minLength: 1, maxLength: 40 }
+    UpdateArticleRequest:
+      type: object
+      additionalProperties: false
+      required: [title, description, body, expectedVersion]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 160 }
+        description: { type: string, minLength: 1, maxLength: 300 }
+        body: { type: string, minLength: 1, maxLength: 10000 }
+        tagList:
+          type: array
+          items: { type: string, minLength: 1, maxLength: 40 }
+        expectedVersion: { type: integer, minimum: 1 }
+        locked: { type: boolean }
+    ArticleResponse:
+      type: object
+      additionalProperties: false
+      required: [id, slug, title, description, body, tagList, authorId, authorUsername, favoritesCount, version, createdAt, updatedAt, readingTimeMinutes, locked]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        title: { type: string }
+        description: { type: string }
+        body: { type: string }
+        tagList: { type: array, items: { type: string } }
+        authorId: { type: string, format: uuid }
+        authorUsername: { type: string }
+        favoritesCount: { type: integer, minimum: 0 }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        readingTimeMinutes: { type: integer, minimum: 1 }
+        locked: { type: boolean }
+    ArticlePageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ArticleResponse' } }
+        page: { type: integer, minimum: 0 }
+        size: { type: integer, minimum: 1 }
+        totalItems: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    CreateCommentRequest:
+      type: object
+      additionalProperties: false
+      required: [body]
+      properties:
+        body: { type: string, minLength: 1, maxLength: 2000 }
+    CommentResponse:
+      type: object
+      additionalProperties: false
+      required: [id, articleId, authorId, authorUsername, body, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        articleId: { type: string, format: uuid }
+        authorId: { type: string, format: uuid }
+        authorUsername: { type: string }
+        body: { type: string }
+        createdAt: { type: string, format: date-time }
+    CommentListResponse:
+      type: object
+      additionalProperties: false
+      required: [comments]
+      properties:
+        comments: { type: array, items: { $ref: '#/components/schemas/CommentResponse' } }
+    TagListResponse:
+      type: object
+      additionalProperties: false
+      required: [tags]
+      properties:
+        tags: { type: array, items: { type: string } }
+    ExportFormat:
+      type: string
+      enum: [JSON, MARKDOWN]
+    ExportArticleRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        format: { $ref: '#/components/schemas/ExportFormat' }
+    ExportArticleResponse:
+      type: object
+      additionalProperties: false
+      required: [articleId, slug, format, fileName, bytesWritten, checksumSha256, exportedAt]
+      properties:
+        articleId: { type: string, format: uuid }
+        slug: { type: string }
+        format: { $ref: '#/components/schemas/ExportFormat' }
+        fileName: { type: string }
+        bytesWritten: { type: integer, minimum: 1 }
+        checksumSha256: { type: string, pattern: '^[0-9a-f]{64}$' }
+        exportedAt: { type: string, format: date-time }
+    FieldViolation:
+      type: object
+      additionalProperties: false
+      required: [field, reason]
+      properties:
+        field: { type: string }
+        reason: { type: string }
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, category, message, fieldErrors, timestamp, path]
+      properties:
+        code: { type: string }
+        category:
+          type: string
+          enum: [VALIDATION, NOT_FOUND, DB_CONSTRAINT, CONCURRENCY, FS_IO, CONTRACT, SECURITY, INVARIANT, INTERNAL]
+        message: { type: string }
+        fieldErrors: { type: array, items: { $ref: '#/components/schemas/FieldViolation' } }
+        timestamp: { type: string, format: date-time }
+        path: { type: string }

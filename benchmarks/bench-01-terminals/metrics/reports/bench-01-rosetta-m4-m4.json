@@ -1,0 +1,270 @@
+{
+  "certificateVersion": "0.1.0",
+  "milestone": "M4",
+  "generatedAtUtc": "2026-11-26T17:36:28.742Z",
+  "overallStatus": "PASS",
+  "target": {
+    "name": "bench-01-rosetta-m4",
+    "directory": "C:\\sources\\rosetta\\examples\\bench-01-rosetta-m4",
+    "stack": "Rosetta"
+  },
+  "completeness": {
+    "complete": true,
+    "checks": {
+      "tokensReport": true,
+      "blackboxReport": true,
+      "faultsReport": true,
+      "junitReport": false,
+      "jacocoReport": false
+    },
+    "warnings": []
+  },
+  "kpi1_tokens": {
+    "available": true,
+    "tokenizers": {
+      "o200k_base": {
+        "family": "tiktoken_bpe",
+        "library": "js-tiktoken",
+        "encoding": "o200k_base"
+      },
+      "cl100k_base": {
+        "family": "tiktoken_bpe",
+        "library": "js-tiktoken",
+        "encoding": "cl100k_base"
+      },
+      "gemma_sentencepiece": {
+        "family": "sentencepiece_bpe",
+        "library": "@lenml/tokenizer-gemma",
+        "addSpecialTokens": false
+      }
+    },
+    "totals": {
+      "withoutTests": {
+        "files": 3,
+        "bytes": 8594,
+        "lines": 194,
+        "tokens": {
+          "o200k_base": 2484,
+          "cl100k_base": 2419,
+          "gemma_sentencepiece": 2891
+        }
+      },
+      "withTests": {
+        "files": 3,
+        "bytes": 8594,
+        "lines": 194,
+        "tokens": {
+          "o200k_base": 2484,
+          "cl100k_base": 2419,
+          "gemma_sentencepiece": 2891
+        }
+      }
+    },
+    "byCategory": {
+      "production_source": {
+        "files": 1,
+        "bytes": 7428,
+        "lines": 166,
+        "tokens": {
+          "o200k_base": 2169,
+          "cl100k_base": 2113,
+          "gemma_sentencepiece": 2528
+        }
+      },
+      "resources_and_sql": {
+        "files": 1,
+        "bytes": 1013,
+        "lines": 22,
+        "tokens": {
+          "o200k_base": 257,
+          "cl100k_base": 248,
+          "gemma_sentencepiece": 293
+        }
+      },
+      "build_config": {
+        "files": 1,
+        "bytes": 153,
+        "lines": 6,
+        "tokens": {
+          "o200k_base": 58,
+          "cl100k_base": 58,
+          "gemma_sentencepiece": 70
+        }
+      },
+      "tests": {
+        "files": 0,
+        "bytes": 0,
+        "lines": 0,
+        "tokens": {
+          "o200k_base": 0,
+          "cl100k_base": 0,
+          "gemma_sentencepiece": 0
+        }
+      },
+      "other": {
+        "files": 0,
+        "bytes": 0,
+        "lines": 0,
+        "tokens": {
+          "o200k_base": 0,
+          "cl100k_base": 0,
+          "gemma_sentencepiece": 0
+        }
+      }
+    }
+  },
+  "kpi2_convergence": {
+    "buildIterations_R": 1,
+    "faultRepairIterations_R_fault": 1,
+    "blackbox": {
+      "status": "PASS",
+      "allPassed": true,
+      "total": 26,
+      "passed": 26,
+      "failed": 0,
+      "skipped": 0,
+      "passRatePct": 100,
+      "durationMs": 23559,
+      "baseUrl": "http://127.0.0.1:51723",
+      "timestamp": "2026-11-26T17:29:48.276Z"
+    },
+    "faults": {
+      "status": "PASS",
+      "allPassed": true,
+      "total": 3,
+      "passed": 3,
+      "failed": 0,
+      "medianRepairIterations": 1,
+      "items": [
+        {
+          "id": "FLT-1",
+          "title": "Database Constraint & Unmapped SQL Fault",
+          "passed": true,
+          "httpStatus": 500,
+          "errorCode": "INTERNAL_ERROR",
+          "repairIterations": 1,
+          "hasDiagnosticSnippet": true,
+          "diagnosticBloat": {
+            "bytes": 285,
+            "lines": 1,
+            "tokens": {
+              "o200k_base": 87,
+              "cl100k_base": 84,
+              "gemma_sentencepiece": 106
+            }
+          }
+        },
+        {
+          "id": "FLT-2",
+          "title": "Filesystem Export Obstacle / I/O Failure",
+          "passed": true,
+          "httpStatus": 503,
+          "errorCode": "EXPORT_IO_FAILURE",
+          "repairIterations": 1,
+          "hasDiagnosticSnippet": true,
+          "diagnosticBloat": {
+            "bytes": 272,
+            "lines": 1,
+            "tokens": {
+              "o200k_base": 82,
+              "cl100k_base": 78,
+              "gemma_sentencepiece": 91
+            }
+          }
+        },
+        {
+          "id": "FLT-3",
+          "title": "Concurrent Optimistic Lock Race & Filter/Pagination Invariants",
+          "passed": true,
+          "httpStatus": 409,
+          "errorCode": "OPTIMISTIC_LOCK_CONFLICT",
+          "repairIterations": 1,
+          "hasDiagnosticSnippet": false,
+          "diagnosticBloat": null
+        }
+      ]
+    },
+    "diagnosticBloat": {
+      "sourceReport": "C:\\sources\\rosetta\\bench-out\\faults-bench-01-rosetta-m4.json",
+      "faultCountWithDiagnostics": 2,
+      "perFault": [
+        {
+          "id": "FLT-1",
+          "title": "Database Constraint & Unmapped SQL Fault",
+          "bytes": 285,
+          "lines": 1,
+          "tokens": {
+            "o200k_base": 87,
+            "cl100k_base": 84,
+            "gemma_sentencepiece": 106
+          }
+        },
+        {
+          "id": "FLT-2",
+          "title": "Filesystem Export Obstacle / I/O Failure",
+          "bytes": 272,
+          "lines": 1,
+          "tokens": {
+            "o200k_base": 82,
+            "cl100k_base": 78,
+            "gemma_sentencepiece": 91
+          }
+        }
+      ],
+      "total": {
+        "bytes": 557,
+        "lines": 2,
+        "tokens": {
+          "o200k_base": 169,
+          "cl100k_base": 162,
+          "gemma_sentencepiece": 197
+        }
+      }
+    }
+  },
+  "kpi3_verification_cost": {
+    "junit": {
+      "available": false,
+      "unitAndWeb": {
+        "suites": 0,
+        "tests": 0,
+        "passed": 0,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "timeSeconds": 0
+      },
+      "integration": {
+        "suites": 0,
+        "tests": 0,
+        "passed": 0,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "timeSeconds": 0
+      },
+      "total": {
+        "suites": 0,
+        "tests": 0,
+        "passed": 0,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "timeSeconds": 0
+      },
+      "totalSuiteTimeSeconds": 0,
+      "suites": []
+    },
+    "jacoco": {
+      "available": false,
+      "reportName": null,
+      "instruction": null,
+      "branch": null,
+      "line": null,
+      "complexity": null,
+      "method": null,
+      "class": null
+    },
+    "blackboxDurationMs": 23559
+  }
+}

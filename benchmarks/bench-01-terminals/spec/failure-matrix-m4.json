@@ -1,0 +1,110 @@
+{
+  "version": "0.2.0",
+  "description": "Canonical M4 (v0.2) failure policy matrix for Rosetta Bench-01 black-box terminal verification",
+  "cases": [
+    {
+      "id": "ERR-BAD-REQUEST",
+      "triggers": [
+        "Malformed JSON request body",
+        "Unknown/non-JSON content or unreadable payload",
+        "Malformed UUID in /records/{id} or /records/{id}/export",
+        "Invalid enum value in query parameter ?status=BOGUS",
+        "Non-integer query parameter ?page=abc or ?size=xyz"
+      ],
+      "httpStatus": 400,
+      "code": "BAD_REQUEST",
+      "category": "CONTRACT",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-VALIDATION",
+      "triggers": [
+        "Missing required field in CreateRecordRequest or UpdateRecordRequest",
+        "Missing, blank, or unsupported currency (not in EUR, USD, GBP)",
+        "Blank or pattern-invalid code",
+        "Blank or oversized title (> 120 chars)",
+        "Non-positive amount (<= 0)",
+        "Unknown field (additionalProperties: false) if rejected or invalid expectedVersion (< 1)",
+        "Invalid query pagination bounds (page < 0, size < 1, size > 100)",
+        "Unsupported export format (e.g. XML)"
+      ],
+      "httpStatus": 422,
+      "code": "VALIDATION_ERROR",
+      "category": "VALIDATION",
+      "requireFieldErrors": true,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-NOT-FOUND",
+      "triggers": [
+        "GET /records/{id} for non-existent UUID",
+        "PUT /records/{id} for non-existent UUID",
+        "DELETE /records/{id} for non-existent UUID",
+        "POST /records/{id}/export for non-existent UUID"
+      ],
+      "httpStatus": 404,
+      "code": "RECORD_NOT_FOUND",
+      "category": "NOT_FOUND",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-DUPLICATE-CODE",
+      "triggers": [
+        "POST /records with a code already present in records.code (uq_records_code)"
+      ],
+      "httpStatus": 409,
+      "code": "DUPLICATE_CODE",
+      "category": "DB_CONSTRAINT",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-OPTIMISTIC-LOCK",
+      "triggers": [
+        "PUT /records/{id} when expectedVersion != persisted version",
+        "Concurrent PUT race on the same record version"
+      ],
+      "httpStatus": 409,
+      "code": "OPTIMISTIC_LOCK_CONFLICT",
+      "category": "CONCURRENCY",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-ARCHIVED-IMMUTABLE",
+      "triggers": [
+        "PUT /records/{id} against a record already in ARCHIVED status (MNT-2)"
+      ],
+      "httpStatus": 409,
+      "code": "ARCHIVED_RECORD_IMMUTABLE",
+      "category": "INVARIANT",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    },
+    {
+      "id": "ERR-EXPORT-IO",
+      "triggers": [
+        "Atomic file write / move failure in BENCH01_EXPORT_DIR (e.g. directory obstacle or permission error)"
+      ],
+      "httpStatus": 503,
+      "code": "EXPORT_IO_FAILURE",
+      "category": "FS_IO",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true,
+      "mustLeaveZeroTmpFiles": true
+    },
+    {
+      "id": "ERR-UNMAPPED-INTERNAL",
+      "triggers": [
+        "Unexpected SQL constraint (e.g. FLT-1 injected CHECK constraint) or unhandled runtime error"
+      ],
+      "httpStatus": 500,
+      "code": "INTERNAL_ERROR",
+      "category": "INTERNAL",
+      "requireFieldErrors": false,
+      "mustNotLeakStackTrace": true
+    }
+  ]
+}

@@ -1,0 +1,67 @@
+# Rosetta v0.1 — Canonical Constrained-Decoding Grammar (GBNF / LL(1))
+# Target: 100% pass@1 syntactic validity, zero operator precedence ambiguity, 1-token keywords.
+
+root          ::= ws decl+ ws
+decl          ::= schema_decl | port_decl | artifact_decl | topology_decl | patch_decl
+
+# 1. Schema Construct (Algebraic Data Types, Structural Records & Refinements)
+schema_decl   ::= "schema" ws1 ident ws "{" ws field_decl+ (invariant_decl)* "}" ws
+field_decl    ::= ident ws ":" ws type_expr (ws "=" ws literal)? ws
+invariant_decl::= "invariant" ws1 ident ws ":" ws pred_expr ws
+
+type_expr     ::= base_type refinement?
+base_type     ::= "Uuid" | "Bool" | "Ts" | "Int" | "Dec" | "Str"
+                | "Enum" "[" ws ident (ws "|" ws ident)* ws "]"
+                | "Opt" "<" ws type_expr ws ">"
+                | "List" "<" ws type_expr ws ">"
+                | ident ("{" ws ident (ws "," ws ident)* ws "}")?
+refinement    ::= "[" ws int_lit ".." int_lit (ws "," ws str_lit)? ws "]"
+                | "{" ws cmp_op ws number_lit ws "}"
+cmp_op        ::= ">" | ">=" | "<" | "<=" | "==" | "!="
+
+# 2. Port Construct (Typed Capabilities & Polyglot Bridge)
+port_decl     ::= "port" ws1 ident (ws1 "ext" "(" ws str_lit ws "," ws str_lit ws ")")? ws "{" ws port_op+ "}" ws
+port_op       ::= ident "(" ws param_list? ws ")" ws "->" ws type_expr (ws "!" ws err_union)? ws
+param_list    ::= field_decl ("," ws field_decl)*
+err_union     ::= ident (ws "|" ws ident)*
+
+# 3. Artifact Construct (Immutable SSA Dataflow + Effect DAG)
+artifact_decl ::= "artifact" ws1 qname ws "[" ws port_list ws "]" ws "->" ws ident ws "{" ws node_decl+ (verify_decl)* "}" ws
+port_list     ::= ident (ws "," ws ident)*
+node_decl     ::= node_id ws "=" ws op_call (ws error_branch)* ws
+node_id       ::= "n" [0-9]+ ("_" [a-z0-9_]+)?
+op_call       ::= qname "(" ws arg_list? ws ")"
+arg_list      ::= arg_expr (ws "," ws arg_expr)*
+arg_expr      ::= named_arg | value_expr
+named_arg     ::= ident ws ":" ws value_expr
+value_expr    ::= record_lit | list_lit | ref_expr | literal
+record_lit    ::= "{" ws (record_entry (ws "," ws record_entry)*)? ws "}"
+record_entry  ::= "..." ref_expr | ident ws ":" ws value_expr
+list_lit      ::= "[" ws (value_expr (ws "," ws value_expr)*)? ws "]"
+ref_expr      ::= (node_id | ident) ("." ident)*
+error_branch  ::= "|" ws "Err." ident ("(" ws str_lit ws ")")? ws "->" ws error_target
+error_target  ::= "out:" int_lit ("(" ws arg_list? ws ")")? | node_id
+verify_decl   ::= "verify" ws1 ident ws ":" ws pred_expr ws
+pred_expr     ::= value_expr ws cmp_op ws value_expr
+
+# 4. Topology Construct (Static Capability Wiring)
+topology_decl ::= "topology" ws1 ident (ws1 "profile" ws1 ("prod" | "test"))? ws "{" ws bind_decl+ "}" ws
+bind_decl     ::= "bind" ws1 ident ws "->" ws ident "(" ws arg_list? ws ")" ws
+
+# 5. Node-Addressed Atomic Patch Protocol
+patch_decl    ::= "patch" ws1 qname ws "{" ws patch_op+ "}" ws
+patch_op      ::= "add_node" "(" ws node_decl ws ")" ws
+                | "replace_node" "(" ws node_id ws "," ws node_decl ws ")" ws
+                | "wire_error" "(" ws node_id ws "," ws "Err." ident ws "," ws error_target ws ")" ws
+                | "delete_node" "(" ws node_id ws ")" ws
+
+# Lexical Primitives
+qname         ::= ident ("." ident)*
+ident         ::= [A-Za-z_][A-Za-z0-9_]*
+literal       ::= str_lit | number_lit | bool_lit
+bool_lit      ::= "true" | "false"
+int_lit       ::= "-"? [0-9]+
+number_lit    ::= "-"? [0-9]+ ("." [0-9]+)?
+str_lit       ::= "\"" ([^"\\] | "\\" .)* "\""
+ws            ::= ([ \t\r\n] | "#" [^\n]*)*
+ws1           ::= [ \t\r\n]+

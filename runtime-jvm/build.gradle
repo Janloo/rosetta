@@ -1,0 +1,7 @@
+dependencies {
+    api 'com.fasterxml.jackson.core:jackson-databind:2.18.3'
+    implementation 'com.zaxxer:HikariCP:6.3.3'
+    implementation 'org.slf4j:slf4j-api:2.0.18'
+    implementation 'com.h2database:h2:2.5.252'
+    runtimeOnly 'org.postgresql:postgresql:42.7.14'
+}

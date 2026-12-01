@@ -1,0 +1,18 @@
+module invalid_static_refinement_fail
+
+@table("invoices")
+schema Invoice {
+  @pk id: uuid,
+  code: str(1..32),
+  amount: dec(>0)
+}
+
+artifact Invoice.CreateInvalid [Db, Id] -> Invoice {
+  on call()
+  id = Id.uuid()
+  bad = {id: id, code: "INV-001", amount: -5}
+  saved = Db.insert[Invoice]("invoices", bad)
+    | Unique(constraint) -> bad
+    | DbIo(msg) -> bad
+  emit saved
+}

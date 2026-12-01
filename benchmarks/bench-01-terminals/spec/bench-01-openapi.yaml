@@ -1,0 +1,475 @@
+openapi: 3.1.0
+info:
+  title: Rosetta Bench-01 API
+  version: 0.1.0
+  description: >-
+    Implementation-agnostic black-box HTTP contract for Rosetta Bench-01 (6-endpoint 3-tier enterprise benchmark).
+    All payloads are strictly typed (Zero-any).
+servers:
+  - url: http://localhost:8080
+    description: Local benchmark server
+tags:
+  - name: Health
+    description: Service liveness probe
+  - name: Records
+    description: Record CRUD, paginated query, optimistic locking, and atomic file export
+paths:
+  /health:
+    get:
+      tags: [Health]
+      operationId: healthCheck
+      summary: Health liveness probe
+      responses:
+        "200":
+          description: Service is healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /records:
+    post:
+      tags: [Records]
+      operationId: createRecord
+      summary: Create a new record in DRAFT status (version 1)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateRecordRequest"
+      responses:
+        "201":
+          description: Record created
+          headers:
+            Location:
+              description: URI of the created record (/records/{id})
+              required: true
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordResponse"
+        "400":
+          description: Malformed JSON or unreadable request body
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Duplicate record code violating uq_records_code
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: Field or domain validation failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "500":
+          description: Unmapped internal or database failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+    get:
+      tags: [Records]
+      operationId: listRecords
+      summary: List records with optional status filter and deterministic pagination (created_at DESC, id ASC)
+      parameters:
+        - name: status
+          in: query
+          required: false
+          description: Optional filter by record lifecycle status
+          schema:
+            $ref: "#/components/schemas/RecordStatus"
+        - name: page
+          in: query
+          required: false
+          description: Zero-based page index (>= 0)
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+        - name: size
+          in: query
+          required: false
+          description: Page size (1..100)
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated list of records
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordPageResponse"
+        "400":
+          description: Invalid query parameter type or unrecognized enum value
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: Query pagination constraint violation (page < 0 or size outside 1..100)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /records/{id}:
+    get:
+      tags: [Records]
+      operationId: getRecordById
+      summary: Fetch a single record by UUID
+      parameters:
+        - $ref: "#/components/parameters/RecordIdPath"
+      responses:
+        "200":
+          description: Record found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordResponse"
+        "400":
+          description: Malformed UUID path parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Record not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+    put:
+      tags: [Records]
+      operationId: updateRecord
+      summary: Transactionally update a record using optimistic lock version verification
+      parameters:
+        - $ref: "#/components/parameters/RecordIdPath"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateRecordRequest"
+      responses:
+        "200":
+          description: Record updated with incremented version
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RecordResponse"
+        "400":
+          description: Malformed UUID path parameter or unreadable JSON payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Record not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "409":
+          description: Optimistic lock conflict (expectedVersion mismatch or concurrent modification)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: Field or domain validation failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+    delete:
+      tags: [Records]
+      operationId: deleteRecord
+      summary: Delete an existing record by UUID
+      parameters:
+        - $ref: "#/components/parameters/RecordIdPath"
+      responses:
+        "204":
+          description: Record deleted (empty response body)
+        "400":
+          description: Malformed UUID path parameter
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Record not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+  /records/{id}/export:
+    post:
+      tags: [Records]
+      operationId: exportRecord
+      summary: Read record from DB and atomically export JSON file to configured export directory
+      parameters:
+        - $ref: "#/components/parameters/RecordIdPath"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ExportRecordRequest"
+      responses:
+        "200":
+          description: File atomically written to disk
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExportRecordResponse"
+        "400":
+          description: Malformed UUID path parameter or unreadable JSON payload
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "404":
+          description: Record not found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "422":
+          description: Unsupported export format
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+        "503":
+          description: Filesystem atomic write failure
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ApiErrorResponse"
+components:
+  parameters:
+    RecordIdPath:
+      name: id
+      in: path
+      required: true
+      description: Record UUID identifier
+      schema:
+        type: string
+        format: uuid
+  schemas:
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [UP]
+    RecordStatus:
+      type: string
+      enum: [DRAFT, ACTIVE, ARCHIVED]
+    ExportFormat:
+      type: string
+      enum: [JSON]
+    ErrorCategory:
+      type: string
+      enum:
+        - VALIDATION
+        - INVARIANT
+        - CONTRACT
+        - DB_CONSTRAINT
+        - DB_CONNECTIVITY
+        - FS_IO
+        - CONCURRENCY
+        - NOT_FOUND
+        - INTERNAL
+    CreateRecordRequest:
+      type: object
+      additionalProperties: false
+      required: [code, title, amount]
+      properties:
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+          pattern: "^[A-Za-z0-9._-]+$"
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: ".*\\S.*"
+        amount:
+          type: number
+          exclusiveMinimum: 0
+    UpdateRecordRequest:
+      type: object
+      additionalProperties: false
+      required: [title, amount, status, expectedVersion]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+          pattern: ".*\\S.*"
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        status:
+          $ref: "#/components/schemas/RecordStatus"
+        expectedVersion:
+          type: integer
+          minimum: 1
+    ExportRecordRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+          default: JSON
+    RecordResponse:
+      type: object
+      additionalProperties: false
+      required: [id, code, title, amount, status, version, createdAt, updatedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        status:
+          $ref: "#/components/schemas/RecordStatus"
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    RecordPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/RecordResponse"
+        page:
+          type: integer
+          minimum: 0
+        size:
+          type: integer
+          minimum: 1
+          maximum: 100
+        totalItems:
+          type: integer
+          minimum: 0
+        totalPages:
+          type: integer
+          minimum: 0
+    ExportRecordResponse:
+      type: object
+      additionalProperties: false
+      required: [recordId, format, fileName, bytesWritten, exportedAt]
+      properties:
+        recordId:
+          type: string
+          format: uuid
+        format:
+          $ref: "#/components/schemas/ExportFormat"
+        fileName:
+          type: string
+          minLength: 1
+        bytesWritten:
+          type: integer
+          minimum: 1
+        exportedAt:
+          type: string
+          format: date-time
+    ExportedRecordFile:
+      type: object
+      additionalProperties: false
+      required: [id, code, title, amount, status, version, createdAt, updatedAt, exportedAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+          minLength: 1
+          maxLength: 32
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        amount:
+          type: number
+          exclusiveMinimum: 0
+        status:
+          $ref: "#/components/schemas/RecordStatus"
+        version:
+          type: integer
+          minimum: 1
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        exportedAt:
+          type: string
+          format: date-time
+    FieldViolation:
+      type: object
+      additionalProperties: false
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          minLength: 1
+        message:
+          type: string
+          minLength: 1
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, category, message, fieldErrors, timestamp, path]
+      properties:
+        code:
+          type: string
+          minLength: 1
+        category:
+          $ref: "#/components/schemas/ErrorCategory"
+        message:
+          type: string
+          minLength: 1
+        fieldErrors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldViolation"
+        timestamp:
+          type: string
+          format: date-time
+        path:
+          type: string
+          minLength: 1

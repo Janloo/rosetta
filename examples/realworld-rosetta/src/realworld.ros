@@ -1,0 +1,522 @@
+module realworld_rosetta
+
+schema ExportFormat = enum[JSON]
+
+@table("users")
+schema User {
+  @pk id: uuid,
+  @unique("uq_users_email") @pii email: str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"),
+  @unique("uq_users_username") @pseudo username: str(1..40, ~"^[A-Za-z0-9._-]+$"),
+  @secret passwordHash: str(1..255),
+  @pii bio: str(0..300) = "",
+  @pii image: opt[str(1..255)],
+  createdAt: time,
+  updatedAt: time
+}
+
+@table("follows")
+schema Follow {
+  @pk id: uuid,
+  followerId: uuid,
+  followedId: uuid,
+  createdAt: time
+}
+
+@table("articles")
+schema Article {
+  @pk id: uuid,
+  @unique("uq_articles_slug") slug: str(1..140, ~"^[a-z0-9-]+$"),
+  title: str(1..160, ~"^.*\\S.*$"),
+  description: str(1..300, ~"^.*\\S.*$"),
+  body: str(1..10000, ~"^.*\\S.*$"),
+  tagList: list[str(1..32, ~"^[a-z0-9-]+$")],
+  authorId: uuid,
+  @pseudo authorUsername: str(1..40, ~"^[A-Za-z0-9._-]+$"),
+  favoritesCount: int(>=0) = 0,
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time
+}
+
+@table("favorites")
+schema Favorite {
+  @pk id: uuid,
+  userId: uuid,
+  articleId: uuid,
+  createdAt: time
+}
+
+@table("comments")
+schema Comment {
+  @pk id: uuid,
+  articleId: uuid,
+  authorId: uuid,
+  @pseudo authorUsername: str(1..40, ~"^[A-Za-z0-9._-]+$"),
+  body: str(1..2000, ~"^.*\\S.*$"),
+  createdAt: time
+}
+
+schema RegisterUserReq {
+  @pii email: str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"),
+  @pseudo username: str(1..40, ~"^[A-Za-z0-9._-]+$"),
+  @secret password: str(8..128, ~"^.*\\S.*$")
+}
+
+schema LoginUserReq {
+  @pii email: str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"),
+  @secret password: str(8..128, ~"^.*\\S.*$")
+}
+
+schema UpdateUserReq {
+  @pii email: opt[str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")],
+  @pseudo username: opt[str(1..40, ~"^[A-Za-z0-9._-]+$")],
+  @secret password: opt[str(8..128, ~"^.*\\S.*$")],
+  @pii bio: opt[str(0..300)],
+  @pii image: opt[str(1..255)]
+}
+
+schema AuthUserRes {
+  id: uuid,
+  @pii email: str(3..120),
+  @pseudo username: str(1..40),
+  @pii bio: str(0..300),
+  @pii image: opt[str(1..255)],
+  @secret token: str(1..512)
+}
+
+schema ProfileRes {
+  @pseudo username: str(1..40),
+  @pii bio: str(0..300),
+  @pii image: opt[str(1..255)],
+  following: bool
+}
+
+schema CreateArticleReq = pick[Article, title, description, body, tagList]
+
+schema UpdateArticleReq = extend[pick[Article, title, description, body, tagList], {expectedVersion: int(>=1)}]
+
+schema ListArticlesQuery {
+  tag: opt[str(1..32, ~"^[a-z0-9-]+$")],
+  @pseudo author: opt[str(1..40, ~"^[A-Za-z0-9._-]+$")],
+  @pseudo favorited: opt[str(1..40, ~"^[A-Za-z0-9._-]+$")],
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+schema FeedQuery {
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+schema CreateCommentReq = pick[Comment, body]
+
+schema CommentsRes {
+  comments: list[Comment]
+}
+
+schema TagsRes {
+  tags: list[str]
+}
+
+schema ExportArticleReq {
+  format: opt[ExportFormat]
+}
+
+schema ExportArticleRes {
+  articleId: uuid,
+  slug: str(1..140),
+  format: ExportFormat,
+  fileName: str(1..255),
+  bytesWritten: int(>=1),
+  exportedAt: time
+}
+
+schema HealthRes {
+  status: str(1..8)
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact User.Register [Http, Db, Auth, Clock, Id] -> HttpOut {
+  on http POST "/api/users"
+  body = Http.bind[RegisterUserReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  id = Id.uuid()
+  now = Clock.now()
+  pwHash = Auth.hashPassword(body.password)
+  row = {id: id, email: body.email, username: body.username, passwordHash: pwHash, bio: "", image: None, createdAt: now, updatedAt: now}
+  saved = Db.insert[User]("users", row)
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_USER", "DB_CONSTRAINT", "Email or username already exists", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database insert failed", [])
+  tok = Auth.issueToken(id)
+  emit Http.reply(201, {id: id, email: saved.email, username: saved.username, bio: saved.bio, image: saved.image, token: tok})
+}
+
+artifact User.Login [Http, Db, Auth] -> HttpOut {
+  on http POST "/api/users/login"
+  body = Http.bind[LoginUserReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  u = Db.getBy[User]("users", "email", body.email)
+    | NotFound -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  pwOk = guard Auth.verifyPassword(body.password, u.passwordHash) else BadCreds
+    | BadCreds -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+  tok = Auth.issueToken(u.id)
+  emit Http.reply(200, {id: u.id, email: u.email, username: u.username, bio: u.bio, image: u.image, token: tok})
+}
+
+artifact User.Current [Http, Db, Auth] -> HttpOut {
+  on http GET "/api/user"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  u = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(404, "USER_NOT_FOUND", "NOT_FOUND", "User not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  tok = Auth.issueToken(u.id)
+  emit Http.reply(200, {id: u.id, email: u.email, username: u.username, bio: u.bio, image: u.image, token: tok})
+}
+
+artifact User.Update [Http, Db, Auth, Clock] -> HttpOut {
+  on http PUT "/api/user"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  body = Http.bind[UpdateUserReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  cur = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(404, "USER_NOT_FOUND", "NOT_FOUND", "User not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  now = Clock.now()
+  nextEmail = match body.email { | Some(v) -> v | None -> cur.email }
+  nextUser = match body.username { | Some(v) -> v | None -> cur.username }
+  nextBio = match body.bio { | Some(v) -> v | None -> cur.bio }
+  nextImg = match body.image { | Some(v) -> Some(v) | None -> cur.image }
+  nextPw = match body.password { | Some(p) -> Auth.hashPassword(p) | None -> cur.passwordHash }
+  upd = Db.updateBy[User]("users", uid, {email: nextEmail, username: nextUser, bio: nextBio, image: nextImg, passwordHash: nextPw, updatedAt: now})
+    | NotFound -> Http.fail(404, "USER_NOT_FOUND", "NOT_FOUND", "User not found", [])
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_USER", "DB_CONSTRAINT", "Email or username already exists", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database update failed", [])
+  tok = Auth.issueToken(upd.id)
+  emit Http.reply(200, {id: upd.id, email: upd.email, username: upd.username, bio: upd.bio, image: upd.image, token: tok})
+}
+
+artifact Profile.Get [Http, Db] -> HttpOut {
+  on http GET "/api/profiles/{username}"
+  me = Http.optionalAuth()
+  uname = Http.bind[str(1..40, ~"^[A-Za-z0-9._-]+$")]("path.username")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  prof = Db.getBy[User]("users", "username", uname)
+    | NotFound -> Http.fail(404, "PROFILE_NOT_FOUND", "NOT_FOUND", "Profile not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  isFollowing = Db.exists("follows", {followerId: me, followedId: prof.id})
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: isFollowing})
+}
+
+artifact Profile.Follow [Http, Db] -> HttpOut {
+  on http POST "/api/profiles/{username}/follow"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  uname = Http.bind[str(1..40, ~"^[A-Za-z0-9._-]+$")]("path.username")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  prof = Db.getBy[User]("users", "username", uname)
+    | NotFound -> Http.fail(404, "PROFILE_NOT_FOUND", "NOT_FOUND", "Profile not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  notSelf = guard uid != prof.id else SelfFollow
+    | SelfFollow -> Http.fail(422, "SELF_FOLLOW_FORBIDDEN", "INVARIANT", "Cannot follow yourself", [])
+  linked = Db.link("follows", "followerId", uid, "followedId", prof.id)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database write failed", [])
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: true})
+}
+
+artifact Profile.Unfollow [Http, Db] -> HttpOut {
+  on http DELETE "/api/profiles/{username}/follow"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  uname = Http.bind[str(1..40, ~"^[A-Za-z0-9._-]+$")]("path.username")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  prof = Db.getBy[User]("users", "username", uname)
+    | NotFound -> Http.fail(404, "PROFILE_NOT_FOUND", "NOT_FOUND", "Profile not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  unlinked = Db.unlink("follows", "followerId", uid, "followedId", prof.id)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database write failed", [])
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: false})
+}
+
+artifact Article.Create [Http, Db, Clock, Id, Str] -> HttpOut {
+  on http POST "/api/articles"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  body = Http.bind[CreateArticleReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  author = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "Author not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  id = Id.uuid()
+  now = Clock.now()
+  slug = Str.slugify(body.title)
+  row = {id: id, slug: slug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, authorId: uid, authorUsername: author.username, favoritesCount: 0, version: 1, createdAt: now, updatedAt: now}
+  saved = Db.insert[Article]("articles", row)
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_SLUG", "DB_CONSTRAINT", "Article slug already exists", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database insert failed", [])
+  emit Http.reply(201, saved, {Location: "/api/articles/" + slug})
+}
+
+artifact Article.List [Http, Db] -> HttpOut {
+  on http GET "/api/articles"
+  q = Http.bind[ListArticlesQuery]("query")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  pageOut = Db.queryPage[Article]("articles", {authorUsername: q.author, tagList: Db.containsOpt(q.tag), id: Db.favoritedByOpt(q.favorited)}, "created_at DESC, id ASC", q.page, q.size)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database query failed", [])
+  emit Http.reply(200, pageOut)
+}
+
+artifact Article.Feed [Http, Db] -> HttpOut {
+  on http GET "/api/articles/feed"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  q = Http.bind[FeedQuery]("query")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  pageOut = Db.queryPage[Article]("articles", {authorId: Db.followedBy(uid)}, "created_at DESC, id ASC", q.page, q.size)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database query failed", [])
+  emit Http.reply(200, pageOut)
+}
+
+artifact Article.Get [Http, Db] -> HttpOut {
+  on http GET "/api/articles/{slug}"
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  art = Db.getBy[Article]("articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  emit Http.reply(200, art)
+}
+
+artifact Article.Update [Http, Db, Clock, Str] -> HttpOut {
+  on http PUT "/api/articles/{slug}"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  body = Http.bind[UpdateArticleReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  now = Clock.now()
+  tx = Db.txBegin()
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Could not begin transaction", [])
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  isAuthor = guard cur.authorId == uid else ForbiddenAuthor
+    | ForbiddenAuthor -> Http.fail(403, "FORBIDDEN_AUTHOR", "SECURITY", "Only the author can update this article", [])
+  nextSlug = Str.slugify(body.title)
+  upd = Db.updateOptimistic[Article](tx, "articles", cur.id, body.expectedVersion, {slug: nextSlug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, updatedAt: now})
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Optimistic lock conflict", [])
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_SLUG", "DB_CONSTRAINT", "Article slug already exists", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database update failed", [])
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Transaction commit conflict", [])
+  emit Http.reply(200, upd)
+}
+
+artifact Article.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  tx = Db.txBegin()
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Could not begin transaction", [])
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  isAuthor = guard cur.authorId == uid else ForbiddenAuthor
+    | ForbiddenAuthor -> Http.fail(403, "FORBIDDEN_AUTHOR", "SECURITY", "Only the author can delete this article", [])
+  delComments = Db.deleteBy(tx, "comments", {articleId: cur.id})
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database delete failed", [])
+  delFavs = Db.deleteBy(tx, "favorites", {articleId: cur.id})
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database delete failed", [])
+  delArt = Db.deleteById(tx, "articles", cur.id)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database delete failed", [])
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Transaction commit failed", [])
+  emit Http.empty(204)
+}
+
+artifact Article.Favorite [Http, Db] -> HttpOut {
+  on http POST "/api/articles/{slug}/favorite"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  tx = Db.txBegin()
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Could not begin transaction", [])
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  linked = Db.link(tx, "favorites", "userId", uid, "articleId", cur.id)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database write failed", [])
+  cnt = Db.count(tx, "favorites", {articleId: cur.id})
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database count failed", [])
+  upd = Db.updateBy[Article](tx, "articles", cur.id, {favoritesCount: cnt})
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database update failed", [])
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Transaction commit failed", [])
+  emit Http.reply(200, upd)
+}
+
+artifact Article.Unfavorite [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}/favorite"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  tx = Db.txBegin()
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Could not begin transaction", [])
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  unlinked = Db.unlink(tx, "favorites", "userId", uid, "articleId", cur.id)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database write failed", [])
+  cnt = Db.count(tx, "favorites", {articleId: cur.id})
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database count failed", [])
+  upd = Db.updateBy[Article](tx, "articles", cur.id, {favoritesCount: cnt})
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database update failed", [])
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Transaction commit failed", [])
+  emit Http.reply(200, upd)
+}
+
+artifact Comment.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/articles/{slug}/comments"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  body = Http.bind[CreateCommentReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  art = Db.getBy[Article]("articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  author = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "User not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  id = Id.uuid()
+  now = Clock.now()
+  saved = Db.insert[Comment]("comments", {id: id, articleId: art.id, authorId: uid, authorUsername: author.username, body: body.body, createdAt: now})
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_COMMENT", "DB_CONSTRAINT", "Duplicate comment", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database insert failed", [])
+  emit Http.reply(201, saved)
+}
+
+artifact Comment.List [Http, Db] -> HttpOut {
+  on http GET "/api/articles/{slug}/comments"
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  art = Db.getBy[Article]("articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  items = Db.queryList[Comment]("comments", {articleId: art.id}, "created_at ASC, id ASC")
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database query failed", [])
+  emit Http.reply(200, {comments: items})
+}
+
+artifact Comment.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}/comments/{id}"
+  uid = Http.requireAuth()
+    | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  cid = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  art = Db.getBy[Article]("articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  cmt = Db.get[Comment]("comments", cid)
+    | NotFound -> Http.fail(404, "COMMENT_NOT_FOUND", "NOT_FOUND", "Comment not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  belongs = guard cmt.articleId == art.id else CommentNotFound
+    | CommentNotFound -> Http.fail(404, "COMMENT_NOT_FOUND", "NOT_FOUND", "Comment does not belong to article", [])
+  isOwner = guard cmt.authorId == uid else ForbiddenComment
+    | ForbiddenComment -> Http.fail(403, "FORBIDDEN_COMMENT", "SECURITY", "Only the comment author can delete it", [])
+  del = Db.deleteById("comments", cid)
+    | NotFound -> Http.fail(404, "COMMENT_NOT_FOUND", "NOT_FOUND", "Comment not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database delete failed", [])
+  emit Http.empty(204)
+}
+
+artifact Tag.List [Http, Db] -> HttpOut {
+  on http GET "/api/tags"
+  tags = Db.distinctStrings("articles", "tagList")
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database query failed", [])
+  emit Http.reply(200, {tags: tags})
+}
+
+artifact Article.Export [Http, Db, Fs, Clock, Codec] -> HttpOut {
+  on http POST "/api/articles/{slug}/export"
+  slug = Http.bind[str(1..140, ~"^[a-z0-9-]+$")]("path.slug")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  optBody = Http.bindOpt[ExportArticleReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  fmt = match optBody { | Some(r) -> match r.format { | Some(f) -> f | None -> JSON } | None -> JSON }
+  cur = Db.getBy[Article]("articles", "slug", slug)
+    | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database read failed", [])
+  exportedAt = Clock.now()
+  fileDoc = {...cur, exportedAt: exportedAt}
+  payload = match fmt { | JSON -> Codec.toJson(fileDoc) }
+  fileName = match fmt { | JSON -> "article-" + cur.slug + ".json" }
+  bytesWritten = Fs.writeAtomic(fileName, payload)
+    | FsIo(errno, msg) -> Http.fail(503, "EXPORT_IO_FAILURE", "FS_IO", "Failed exporting article file", [])
+  res = {articleId: cur.id, slug: cur.slug, format: fmt, fileName: fileName, bytesWritten: bytesWritten, exportedAt: exportedAt}
+  emit Http.reply(200, res)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve [Health.Check, User.Register, User.Login, User.Current, User.Update, Profile.Get, Profile.Follow, Profile.Unfollow, Article.Create, Article.List, Article.Feed, Article.Get, Article.Update, Article.Delete, Article.Favorite, Article.Unfavorite, Comment.Create, Comment.List, Comment.Delete, Tag.List, Article.Export]
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Fs = NioFs()
+  bind Auth = JwtAuth()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}
+
+topology TestPure {
+  target "jvm:21"
+  serve [Health.Check, User.Register, User.Login, User.Current, User.Update, Profile.Get, Profile.Follow, Profile.Unfollow, Article.Create, Article.List, Article.Feed, Article.Get, Article.Update, Article.Delete, Article.Favorite, Article.Unfavorite, Comment.Create, Comment.List, Comment.Delete, Tag.List, Article.Export]
+  bind Http = MemHttp()
+  bind Db = MemDb()
+  bind Fs = MemFs()
+  bind Auth = PureAuth()
+  bind Clock = FixedClock("2026-11-27T08:00:00Z")
+  bind Id = SeqUuid(1)
+}

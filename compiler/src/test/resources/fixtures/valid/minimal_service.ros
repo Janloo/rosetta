@@ -1,0 +1,146 @@
+module minimal_service
+
+schema ItemStatus = enum[DRAFT, ACTIVE, ARCHIVED]
+
+schema ExportFormat = enum[JSON, CSV]
+
+@table("items")
+schema Item {
+  @pk id: uuid,
+  @unique("uq_items_code") code: str(1..32, ~"^[A-Za-z0-9._-]+$"),
+  title: str(1..120, ~"^.*\\S.*$"),
+  amount: dec(>0),
+  status: ItemStatus,
+  @pii ownerEmail: str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$"),
+  @secret webhookToken: opt[str(16..128)],
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time
+}
+
+schema ItemView = omit[Item, webhookToken]
+
+schema CreateItemReq = pick[Item, code, title, amount, ownerEmail, webhookToken]
+
+schema UpdateItemReq = extend[pick[Item, title, amount, status], {expectedVersion: int(>=1)}]
+
+schema HealthRes {
+  status: str(1..16),
+  checkedAt: time
+}
+
+schema ExportItemReq {
+  format: ExportFormat,
+  pretty: bool = false
+}
+
+schema ExportItemRes {
+  id: uuid,
+  format: ExportFormat,
+  fileName: str(1..255),
+  bytesWritten: int(>=0),
+  digestHex: str(64..64),
+  exportedAt: time
+}
+
+port RenderLib from "maven:org.example:item-render:1.0.0" {
+  op serializeItem(item: ItemView, format: ExportFormat, exportedAt: time) -> str ! ExtErr(kind: str, msg: str)
+}
+
+artifact Health.Check [Http, Clock] -> HttpOut {
+  on http GET "/health"
+  now = Clock.now()
+  res = {status: "UP", checkedAt: now}
+  emit Http.reply(200, res)
+}
+
+artifact Item.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/items"
+  body = Http.bind[CreateItemReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  id = Id.uuid()
+  now = Clock.now()
+  row = {id: id, code: body.code, title: body.title, amount: body.amount, status: DRAFT, ownerEmail: body.ownerEmail, webhookToken: body.webhookToken, version: 1, createdAt: now, updatedAt: now}
+  saved = Db.insert[Item]("items", row)
+    | Unique(constraint) -> Http.fail(409, "DUPLICATE_CODE", constraint)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  view = {id: saved.id, code: saved.code, title: saved.title, amount: saved.amount, status: saved.status, ownerEmail: saved.ownerEmail, version: saved.version, createdAt: saved.createdAt, updatedAt: saved.updatedAt}
+  emit Http.reply(201, view)
+}
+
+artifact Item.Update [Http, Db, Clock] -> HttpOut {
+  on http PUT "/items/{id}"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  body = Http.bind[UpdateItemReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  g_legacy = guard body.expectedVersion >= 1 else InvalidExpectedVersion
+    | InvalidExpectedVersion -> Http.fail(422, "VALIDATION_ERROR", "expectedVersion must be >= 1")
+  cur = Db.get[Item]("items", id)
+    | NotFound -> Http.fail(404, "ITEM_NOT_FOUND", "Item not found")
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  g_cap = guard body.amount <= 1000000.0 else AmountCapExceeded
+    | AmountCapExceeded -> Http.fail(422, "AMOUNT_CAP_EXCEEDED", "Amount exceeds cap")
+  now = Clock.now()
+  next = {...cur, title: body.title, amount: body.amount, status: body.status, version: cur.version + 1, updatedAt: now}
+  updated = Db.updateOptimistic[Item]("items", id, body.expectedVersion, next)
+    | NotFound -> Http.fail(404, "ITEM_NOT_FOUND", "Item not found")
+    | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", actualVer)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  view = {id: updated.id, code: updated.code, title: updated.title, amount: updated.amount, status: updated.status, ownerEmail: updated.ownerEmail, version: updated.version, createdAt: updated.createdAt, updatedAt: updated.updatedAt}
+  emit Http.reply(200, view)
+}
+
+artifact Item.Export [Http, Db, Fs, Clock, Hash, RenderLib] -> HttpOut {
+  on http POST "/items/{id}/export"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  optBody = Http.bindOpt[ExportItemReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  fmt = match optBody { | Some(r) -> r.format | None -> JSON }
+  cur = Db.get[Item]("items", id)
+    | NotFound -> Http.fail(404, "ITEM_NOT_FOUND", "Item not found")
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  g_active = guard cur.status != DRAFT else DraftExportBlocked
+    | DraftExportBlocked -> Http.fail(409, "DRAFT_EXPORT_BLOCKED", "Cannot export DRAFT item")
+  exportedAt = Clock.now()
+  view = {id: cur.id, code: cur.code, title: cur.title, amount: cur.amount, status: cur.status, ownerEmail: cur.ownerEmail, version: cur.version, createdAt: cur.createdAt, updatedAt: cur.updatedAt}
+  payload = RenderLib.serializeItem(view, fmt, exportedAt)
+    | ExtErr(kind, msg) -> Http.fail(502, "RENDER_EXT_ERROR", msg)
+  ext = match fmt { | JSON -> ".json" | CSV -> ".csv" }
+  fileName = "item-" + cur.code + ext
+  bytesWritten = Fs.writeAtomic(fileName, payload)
+    | FsIo(errno, msg) -> Http.fail(503, "EXPORT_IO_FAILURE", msg)
+  digest = Hash.sha256Hex(payload)
+  res = {id: cur.id, format: fmt, fileName: fileName, bytesWritten: bytesWritten, digestHex: digest, exportedAt: exportedAt}
+  emit Http.reply(200, res)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve [Health.Check, Item.Create, Item.Update, Item.Export]
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Fs = NioFs()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+  bind Hash = JvmSha256()
+  bind RenderLib = MavenExt("maven:org.example:item-render:1.0.0")
+}
+
+topology TestPure {
+  target "jvm:21"
+  serve [Health.Check, Item.Create, Item.Update, Item.Export]
+  bind Http = MemHttp()
+  bind Db = MemDb()
+  bind Fs = MemFs()
+  bind Clock = FixedClock("2026-11-24T08:00:00Z")
+  bind Id = SeqUuid(1)
+  bind Hash = PureSha256()
+  bind RenderLib = MemExt()
+}

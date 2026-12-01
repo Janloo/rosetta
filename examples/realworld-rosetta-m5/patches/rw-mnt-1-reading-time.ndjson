@@ -1,0 +1,5 @@
+{"op":"add_schema_field","schema":"Article","field":"readingTimeMinutes","type":"int(>=1)","default":"1"}
+{"op":"add_node","artifact":"Article.Create","after":"slug","node":"readMins","expr":"Str.readingTimeMinutes(body.body)"}
+{"op":"replace_node","artifact":"Article.Create","node":"row","expr":"{id: id, slug: slug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, authorId: uid, authorUsername: author.username, favoritesCount: 0, version: 1, createdAt: now, updatedAt: now, readingTimeMinutes: readMins}"}
+{"op":"add_node","artifact":"Article.Update","after":"nextSlug","node":"readMins","expr":"Str.readingTimeMinutes(body.body)"}
+{"op":"replace_node","artifact":"Article.Update","node":"upd","expr":"Db.updateOptimistic[Article](tx, \"articles\", cur.id, body.expectedVersion, {slug: nextSlug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, readingTimeMinutes: readMins, updatedAt: now})"}

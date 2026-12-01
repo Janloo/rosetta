@@ -1,0 +1,30 @@
+{
+  "name": "rosetta-bench-01-terminals",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Implementation-agnostic black-box verification terminals, fault-injection harnesses, multi-tokenizer counters, and certificates for Rosetta Bench-01.",
+  "scripts": {
+    "test:blackbox": "node suite/run-blackbox.mjs",
+    "test:faults": "node faults/run-fault-harness.mjs",
+    "blackbox:m4": "node suite-m4/run-blackbox-m4.mjs",
+    "faults:m4": "node faults/run-fault-harness-m4.mjs",
+    "metrics:m4": "node metrics/measure-m4-benchmark.mjs",
+    "blackbox:m5": "node suite-m5/run-blackbox-m5.mjs",
+    "verify:rosetta-m5": "node suite-m5/run-target-m5.mjs --target realworld-rosetta-m5",
+    "verify:baseline-java-m5": "node suite-m5/run-target-m5.mjs --target baseline-java-spring-realworld-m5",
+    "metrics:m5": "node metrics/measure-m5-benchmark.mjs",
+    "verify:baseline-java": "node suite/run-target.mjs --target baseline-java-spring",
+    "verify:baseline-java-m4": "node suite-m4/run-target-m4.mjs --target baseline-java-spring-m4",
+    "verify:rosetta-m4": "node suite-m4/run-target-m4.mjs --target bench-01-rosetta-m4",
+    "metrics:tokens": "node metrics/count-tokens.mjs --target baseline-java-spring",
+    "metrics:certificate": "node metrics/generate-certificate.mjs --target baseline-java-spring"
+  },
+  "dependencies": {
+    "@lenml/tokenizer-gemma": "^3.7.2",
+    "ajv": "^8.20.0",
+    "ajv-formats": "^3.0.1",
+    "js-tiktoken": "^1.0.21",
+    "yaml": "^2.9.1"
+  }
+}

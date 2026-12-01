@@ -1,0 +1,13 @@
+module invalid_dag_cycle
+
+schema CalcRes {
+  total: int
+}
+
+artifact Calc.Loop [Http] -> HttpOut {
+  on http GET "/calc"
+  n1 = n2 + 1
+  n2 = n1 + 1
+  res = {total: n1}
+  emit Http.reply(200, res)
+}

@@ -1,0 +1,9 @@
+{"op":"add_schema_field","schema":"Article","field":"locked","type":"bool","default":"false"}
+{"op":"upsert_schema","schema":"UpdateArticleReq","type":"extend[pick[Article, title, description, body, tagList], {expectedVersion: int(>=1), locked: opt[bool]}]"}
+{"op":"upsert_policy","policy":"ArtStd","arms":[{"pattern":"NotFound","handler":"Http.fail(404, \"ARTICLE_NOT_FOUND\", \"NOT_FOUND\", \"Article not found\", [])"},{"pattern":"ForbiddenAuthor","handler":"Http.fail(403, \"FORBIDDEN_AUTHOR\", \"SECURITY\", \"Forbidden\", [])"},{"pattern":"ArticleLocked","handler":"Http.fail(409, \"ARTICLE_LOCKED\", \"INVARIANT\", \"Article is locked\", [])"},{"pattern":"Conflict(actualVer)","handler":"Http.fail(409, \"OPTIMISTIC_LOCK_CONFLICT\", \"CONCURRENCY\", \"Optimistic lock conflict\", [])"},{"pattern":"FsIo(errno, msg)","handler":"Http.fail(503, \"EXPORT_IO_FAILURE\", \"FS_IO\", \"Failed exporting article file\", [])"}]}
+{"op":"add_oracle","artifact":"Article.Update","kind":"inv","expr":"!cur.locked"}
+{"op":"set_guard","artifact":"Article.Update","after":"isAuthor","node":"notLocked","condition":"!cur.locked","elseError":"ArticleLocked"}
+{"op":"add_node","artifact":"Article.Update","after":"readMins","node":"nextLocked","expr":"match body.locked { | Some(v) -> v | None -> cur.locked }"}
+{"op":"replace_node","artifact":"Article.Update","node":"upd","expr":"Db.updateOptimistic[Article](tx, \"articles\", cur.id, body.expectedVersion, {slug: nextSlug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, readingTimeMinutes: readMins, locked: nextLocked, updatedAt: now})"}
+{"op":"add_oracle","artifact":"Comment.Create","kind":"inv","expr":"!art.locked"}
+{"op":"set_guard","artifact":"Comment.Create","after":"art","node":"notLocked","condition":"!art.locked","elseError":"ArticleLocked"}

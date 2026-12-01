@@ -1,0 +1,62 @@
+{
+  "version": "0.1.0",
+  "benchmark": "rosetta-bench-01",
+  "description": "Implementation-agnostic fault-injection catalog for Rosetta Bench-01 (M1/M3/M4 R_fault measurement)",
+  "faults": [
+    {
+      "id": "FLT-1",
+      "name": "Database Constraint & Unmapped SQL Fault",
+      "subcases": [
+        {
+          "id": "FLT-1A",
+          "description": "External DB row seeded directly via JDBC collides on uq_records_code via POST /records",
+          "expectedMatrixId": "ERR-DUPLICATE-CODE",
+          "expectedHttpStatus": 409,
+          "expectedCode": "DUPLICATE_CODE",
+          "expectedCategory": "DB_CONSTRAINT"
+        },
+        {
+          "id": "FLT-1B",
+          "description": "Injected CHECK constraint ck_flt1_forbidden_title causes unmapped SQL failure on POST /records",
+          "expectedMatrixId": "ERR-UNMAPPED-INTERNAL",
+          "expectedHttpStatus": 500,
+          "expectedCode": "INTERNAL_ERROR",
+          "expectedCategory": "INTERNAL",
+          "mustNotLeakStackTrace": true,
+          "mustRecoverAfterConstraintRemoval": true
+        }
+      ]
+    },
+    {
+      "id": "FLT-2",
+      "name": "Filesystem Export Obstacle / Atomic I/O Failure",
+      "description": "Blocking non-empty directory at target export file path prevents atomic write/move on POST /records/{id}/export",
+      "expectedMatrixId": "ERR-EXPORT-IO",
+      "expectedHttpStatus": 503,
+      "expectedCode": "EXPORT_IO_FAILURE",
+      "expectedCategory": "FS_IO",
+      "mustNotLeakStackTrace": true,
+      "mustLeaveZeroTmpFiles": true,
+      "mustRecoverAfterObstacleRemoval": true
+    },
+    {
+      "id": "FLT-3",
+      "name": "Concurrent Optimistic Lock Race & Filter/Pagination Invariants",
+      "subcases": [
+        {
+          "id": "FLT-3A",
+          "description": "8 concurrent PUT /records/{id} requests sharing expectedVersion=1: exactly 1 succeeds (200, version=2), 7 fail (409 OPTIMISTIC_LOCK_CONFLICT), 0 return 5xx",
+          "expectedMatrixId": "ERR-OPTIMISTIC-LOCK",
+          "expectedHttpStatus": 409,
+          "expectedCode": "OPTIMISTIC_LOCK_CONFLICT",
+          "expectedCategory": "CONCURRENCY",
+          "concurrency": 8
+        },
+        {
+          "id": "FLT-3B",
+          "description": "Deterministic pagination & status filtering invariants across DRAFT/ACTIVE/ARCHIVED with zero cross-status leakage or duplicate/omitted rows"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,4 @@
+{"op":"add_node","artifact":"Record.Update","after":"tx","node":"cur","expr":"Db.get[Record](tx, \"records\", id)"}
+{"op":"wire_error","artifact":"Record.Update","node":"cur","pattern":"NotFound","handler":"Http.fail(404, \"RECORD_NOT_FOUND\", \"NOT_FOUND\", \"Record not found\", [])"}
+{"op":"wire_error","artifact":"Record.Update","node":"cur","pattern":"DbIo(msg)","handler":"Http.fail(500, \"INTERNAL_ERROR\", \"INTERNAL\", \"Database read failed\", [])"}
+{"op":"set_guard","artifact":"Record.Update","after":"cur","node":"notArchived","condition":"cur.status != ARCHIVED","elseError":"ArchivedImmutable","handler":"Http.fail(409, \"ARCHIVED_RECORD_IMMUTABLE\", \"INVARIANT\", \"Archived record is immutable\", [])"}

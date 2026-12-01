@@ -1,0 +1,6 @@
+{"op":"upsert_schema","schema":"Currency","type":"enum[EUR, USD, GBP]","after":"RecordStatus"}
+{"op":"add_schema_field","schema":"Record","field":"currency","type":"Currency"}
+{"op":"upsert_schema","schema":"CreateRecordReq","type":"pick[Record, code, title, amount, currency]"}
+{"op":"upsert_schema","schema":"UpdateRecordReq","type":"extend[pick[Record, title, amount, currency, status], {expectedVersion: int(>=1)}]"}
+{"op":"replace_node","artifact":"Record.Create","node":"row","expr":"{id: id, code: body.code, title: body.title, amount: body.amount, currency: body.currency, status: DRAFT, version: 1, createdAt: now, updatedAt: now}"}
+{"op":"replace_node","artifact":"Record.Update","node":"upd","expr":"Db.updateOptimistic[Record](tx, \"records\", id, body.expectedVersion, {title: body.title, amount: body.amount, currency: body.currency, status: body.status, updatedAt: now})"}

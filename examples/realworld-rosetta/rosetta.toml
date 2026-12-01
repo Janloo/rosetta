@@ -1,0 +1,6 @@
+module = "realworld_rosetta"
+version = "0.1.0"
+entry = "src/realworld.ros"
+target = "jvm:21"
+output = "build/realworld-rosetta.jar"
+schema = "schema.sql"

@@ -1,0 +1,22 @@
+module invalid_unhandled_error
+
+@table("notes")
+schema Note {
+  @pk id: uuid,
+  @unique("uq_notes_code") code: str(1..32),
+  body: str(1..200)
+}
+
+schema CreateNoteReq = pick[Note, code, body]
+
+artifact Note.Create [Http, Db, Id] -> HttpOut {
+  on http POST "/notes"
+  body = Http.bind[CreateNoteReq]("body")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  id = Id.uuid()
+  row = {id: id, code: body.code, body: body.body}
+  saved = Db.insert[Note]("notes", row)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  emit Http.reply(201, saved)
+}

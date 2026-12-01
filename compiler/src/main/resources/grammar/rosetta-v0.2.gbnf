@@ -1,0 +1,99 @@
+# Rosetta v0.2 Canonical Zero-Ambiguity Grammar (GBNF for Constrained LLM Decoding)
+# Backward-compatible superset of rosetta-v0.1.gbnf adding typed Error-Policy Compaction & serve *
+
+root            ::= ws module-decl (nl schema-block)* (nl port-block)* (nl policy-block)* (nl artifact-block)* (nl topology-block)* ws
+
+module-decl     ::= "module " ident
+
+annotation      ::= "@" ident ("(" string ")")?
+annotations     ::= (annotation ws)*
+
+schema-block    ::= annotations "schema " ident (" = " type-spec | " {\n" field-list "\n}")
+field-list      ::= "  " field-decl (",\n  " field-decl)*
+field-decl      ::= annotations ident ": " type-spec (" = " literal)?
+
+type-spec       ::= ("str" | "int" | "dec") refine?
+                  | ("bool" | "uuid" | "time" | "bytes" | "unit")
+                  | ("list" | "opt" | "page") "[" type-spec "]"
+                  | "map[" type-spec ", " type-spec "]"
+                  | "pick[" ident (", " ident)+ "]"
+                  | "omit[" ident (", " ident)+ "]"
+                  | "extend[" type-spec ", {" inline-fields "}]"
+                  | "enum[" ident (", " ident)* "]"
+                  | "union { " variant-decl (", " variant-decl)* " }"
+                  | "{" inline-fields? "}"
+                  | ident ("[" type-spec (", " type-spec)* "]")?
+
+inline-fields   ::= inline-field (", " inline-field)*
+inline-field    ::= ident ": " type-spec (" = " literal)?
+
+refine          ::= "(" constraint (", " constraint)* ")"
+constraint      ::= (">=" | ">" | "<=" | "<") number
+                  | "~" string
+                  | number ".." number
+
+port-block      ::= annotations "port " ident (" from " string)? " {\n" port-op-list "\n}"
+port-op-list    ::= "  " port-op ("\n  " port-op)*
+port-op         ::= "op " ident type-params? "(" param-list? ") -> " type-spec (" ! " variant-decl (" | " variant-decl)*)?
+type-params     ::= "[" ident (", " ident)* "]"
+param-list      ::= param-decl (", " param-decl)*
+param-decl      ::= annotations ident ": " type-spec
+variant-decl    ::= ident ("(" inline-fields ")")?
+
+policy-block    ::= annotations "policy " ident ("(" param-list? ")")? " {\n" policy-arm-list "\n}"
+policy-arm-list ::= "  | " variant-pat " -> " expr ("\n  | " variant-pat " -> " expr)*
+variant-pat     ::= ident ("(" pat-list? ")")?
+policy-ref      ::= ident ("(" arg-list? ")")?
+
+artifact-block  ::= annotations "artifact " qident " [" cap-list? "] -> " type-spec " {\n" trigger-line? use-policy-line? oracle-line* node-block* "  emit " expr "\n}"
+qident          ::= ident ("." ident)*
+cap-list        ::= ident (", " ident)*
+trigger-line    ::= "  on " ("http " http-method " " string | "call(" param-list? ")") "\n"
+http-method     ::= "GET" | "POST" | "PUT" | "DELETE" | "PATCH"
+use-policy-line ::= "  use policy " policy-ref (", " policy-ref)* "\n"
+oracle-line     ::= "  " ("req" | "ens" | "inv") " " expr "\n"
+
+node-block      ::= "  " ident " = " node-rhs "\n" err-arm-line*
+node-rhs        ::= "guard " expr " else " ident
+                  | expr
+err-arm-line    ::= "    | " (pattern " -> " expr | "@" policy-ref) "\n"
+
+expr            ::= or-expr
+or-expr         ::= and-expr (" || " and-expr)*
+and-expr        ::= cmp-expr (" && " cmp-expr)*
+cmp-expr        ::= add-expr ((" == " | " != " | " <= " | " < " | " >= " | " > ") add-expr)?
+add-expr        ::= mul-expr ((" + " | " - ") mul-expr)*
+mul-expr        ::= unary-expr ((" * " | " / " | " % ") unary-expr)*
+unary-expr      ::= ("!" | "-") unary-expr | postfix-expr
+postfix-expr    ::= primary ("." ident | "[" type-spec (", " type-spec)* "]" | "(" arg-list? ")")*
+
+primary         ::= literal
+                  | ident
+                  | "(" expr ")"
+                  | "{" record-expr? "}"
+                  | "[" arg-list? "]"
+                  | "if " expr " then " expr " else " expr
+                  | "match " expr " { " match-arm (" " match-arm)* " }"
+                  | "fn(" param-list? ") -> " expr
+
+record-expr     ::= "..." expr (", " field-assign)*
+                  | field-assign (", " field-assign)*
+field-assign    ::= ident ": " expr
+arg-list        ::= expr (", " expr)*
+match-arm       ::= "| " pattern " -> " expr
+pattern         ::= ident ("(" pat-list? ")")? | literal | "_"
+pat-list        ::= pat-item (", " pat-item)*
+pat-item        ::= ident | "_"
+
+topology-block  ::= "topology " ident " {\n" topo-stmt-list "\n}"
+topo-stmt-list  ::= "  " topo-stmt ("\n  " topo-stmt)*
+topo-stmt       ::= "target " string
+                  | "serve " ("*" | "[" qident (", " qident)* "]")
+                  | "bind " ident " = " expr
+
+ident           ::= [A-Za-z_] [A-Za-z0-9_]*
+number          ::= "-"? ("0" | [1-9] [0-9]*) ("." [0-9]+)?
+string          ::= "\"" ([^"\\] | "\\" ["\\/bfnrtu])* "\""
+literal         ::= "true" | "false" | number | string
+nl              ::= "\n"+
+ws              ::= ( [ \t\n\r] | "//" [^\n]* "\n" )*

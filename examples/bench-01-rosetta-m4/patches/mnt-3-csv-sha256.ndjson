@@ -1,0 +1,8 @@
+{"op":"upsert_schema","schema":"ExportFormat","type":"enum[JSON, CSV]"}
+{"op":"add_schema_field","schema":"ExportRecordRes","field":"checksumSha256","type":"str(64..64, ~\"^[0-9a-f]{64}$\")"}
+{"op":"update_artifact_caps","artifact":"Record.Export","add":["Codec","Hash"],"remove":[]}
+{"op":"replace_node","artifact":"Record.Export","node":"fileName","expr":"match fmt { | JSON -> \"record-\" + id + \".json\" | CSV -> \"record-\" + id + \".csv\" }"}
+{"op":"add_node","artifact":"Record.Export","after":"fileDoc","node":"payload","expr":"match fmt { | JSON -> Codec.toJson(fileDoc) | CSV -> Codec.toCsv(fileDoc, [\"id\", \"code\", \"title\", \"amount\", \"currency\", \"status\", \"version\", \"createdAt\", \"updatedAt\", \"exportedAt\"]) }"}
+{"op":"replace_node","artifact":"Record.Export","node":"bytesWritten","expr":"Fs.writeAtomic(fileName, payload)"}
+{"op":"add_node","artifact":"Record.Export","after":"bytesWritten","node":"checksumSha256","expr":"Hash.sha256Hex(payload)"}
+{"op":"replace_node","artifact":"Record.Export","node":"res","expr":"{recordId: id, format: fmt, fileName: fileName, bytesWritten: bytesWritten, checksumSha256: checksumSha256, exportedAt: exportedAt}"}

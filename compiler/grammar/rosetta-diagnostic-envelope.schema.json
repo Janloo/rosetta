@@ -1,0 +1,91 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rosetta.dev/schemas/v0.1/diagnostic-envelope.json",
+  "title": "RosettaUnifiedAiDiagnosticEnvelope",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "stage",
+    "code",
+    "origin",
+    "root_cause",
+    "causal_slice",
+    "expected_vs_actual",
+    "replay_capsule",
+    "repair_hints"
+  ],
+  "properties": {
+    "stage": {
+      "type": "string",
+      "enum": [
+        "PARSE",
+        "TYPE",
+        "EFFECT",
+        "EXHAUSTIVENESS",
+        "LINEARITY",
+        "SMT",
+        "TEST",
+        "RUNTIME_PORT",
+        "FFI"
+      ]
+    },
+    "code": {
+      "type": "string",
+      "minLength": 1
+    },
+    "origin": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["artifact", "node"],
+      "properties": {
+        "artifact": { "type": "string", "minLength": 1 },
+        "node": { "type": "string", "minLength": 1 },
+        "hash": { "type": "string", "pattern": "^h:[0-9a-f]{12}$" }
+      }
+    },
+    "root_cause": {
+      "type": "object"
+    },
+    "causal_slice": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["node", "out"],
+        "properties": {
+          "node": { "type": "string", "minLength": 1 },
+          "out": {}
+        }
+      }
+    },
+    "expected_vs_actual": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["expected", "actual"],
+      "properties": {
+        "expected": { "type": "string" },
+        "actual": { "type": "string" }
+      }
+    },
+    "replay_capsule": {
+      "type": ["string", "null"],
+      "pattern": "^cap:[0-9a-f]{12}$"
+    },
+    "repair_hints": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["op"],
+        "properties": {
+          "op": {
+            "type": "string",
+            "enum": ["add_node", "replace_node", "wire_error", "delete_node", "declare_effect", "add_match_arm"]
+          },
+          "from": { "type": "string" },
+          "to": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,4 @@
+rootProject.name = 'rosetta'
+
+include 'runtime-jvm'
+include 'compiler'

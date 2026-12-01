@@ -1,0 +1,8 @@
+{"op":"add_schema_field","schema":"Item","field":"currency","type":"str(3..3, ~\"^(EUR|USD|GBP)$\")","default":"\"EUR\""}
+{"op":"update_schema_field","schema":"Item","field":"title","type":"str(1..160, ~\"^.*\\\\S.*$\")"}
+{"op":"add_node","artifact":"Item.Create","after":"now","node":"defaultCurrency","expr":"\"EUR\""}
+{"op":"replace_node","artifact":"Item.Create","node":"row","expr":"{id: id, code: body.code, title: body.title, amount: body.amount, status: DRAFT, ownerEmail: body.ownerEmail, webhookToken: body.webhookToken, version: 1, createdAt: now, updatedAt: now, currency: defaultCurrency}"}
+{"op":"set_guard","artifact":"Item.Update","node":"g_cap","condition":"cur.status != ARCHIVED && body.amount <= 500000.0","elseError":"UpdateRejected","handler":"Http.fail(409, \"UPDATE_REJECTED\", \"Archived item or cap exceeded\")"}
+{"op":"wire_error","artifact":"Item.Export","node":"payload","pattern":"ExtErr(kind, msg)","handler":"Http.fail(503, \"RENDER_UNAVAILABLE\", msg)"}
+{"op":"delete_node","artifact":"Item.Update","node":"g_legacy"}
+{"op":"update_topology","topology":"TestPure","port":"Clock","provider":"FixedClock(\"2026-11-24T12:00:00Z\")"}

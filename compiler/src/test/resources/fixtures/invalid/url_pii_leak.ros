@@ -1,0 +1,24 @@
+module invalid_url_pii_leak
+
+@table("patients")
+schema Patient {
+  @pk id: uuid,
+  @pii ssn: str(9..16),
+  fullName: str(1..100)
+}
+
+schema PatientSearchQuery {
+  @pii ssn: str(9..16),
+  pageNum: int(>=0) = 0,
+  limit: int(1..100) = 20
+}
+
+artifact Patient.Search [Http, Db] -> HttpOut {
+  on http GET "/patients/search/{ssn}"
+  q = Http.bind[PatientSearchQuery]("query")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  results = Db.queryPage[Patient]("patients", {ssn: q.ssn}, q.pageNum, q.limit)
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  emit Http.reply(200, results)
+}

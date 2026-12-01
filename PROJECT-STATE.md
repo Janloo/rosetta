@@ -3,9 +3,9 @@
 > Fonte unica e compatta dello stato operativo di **Rosetta** per riprendere il lavoro tra sessioni senza saturare il contesto.
 
 - **Progetto**: `Rosetta` (Linguaggio di programmazione AI-native, trasversale, non human-friendly)
-- **Stato corrente**: `M0 — Analisi v0.1 Congelata (Pronto per repository GitHub & avvio M1)`
-- **Ultimo aggiornamento**: `2026-11-22`
-- **Specifica completa**: [`docs/analisi/01-analisi-rosetta-v0.1.md`](docs/analisi/01-analisi-rosetta-v0.1.md)
+- **Stato corrente**: `M6 Completata — Rosetta v0.2: Error-Policy Compaction (-39.91% sul .ros, -79.60% vs Java/Spring, elasticità sub-lineare alpha_repo = 0.759 < 0.85), Verifica Formale SMT a Compile-Time (68 obblighi UNSAT dimostrati su RealWorld + controesempi deterministici 75-98 tok GDPR-scrubbed) & Host Runtime WASM/WIT End-to-End (13/13 casi e 21/21 endpoint black-box su Target #2 in 542 ms, boot 159 ms, Merkle dag-index identico a JVM)`
+- **Ultimo aggiornamento**: `2026-12-01`
+- **Specifiche & Report**: [`docs/analisi/01-analisi-rosetta-v0.1.md`](docs/analisi/01-analisi-rosetta-v0.1.md) · [`docs/analisi/02-specifica-m2-rosetta-v0.1.md`](docs/analisi/02-specifica-m2-rosetta-v0.1.md) · [`docs/analisi/03-report-empirico-m4-rosetta-v0.1.md`](docs/analisi/03-report-empirico-m4-rosetta-v0.1.md) · [`docs/analisi/04-report-empirico-m5-rosetta-v0.1.md`](docs/analisi/04-report-empirico-m5-rosetta-v0.1.md) · [`docs/analisi/05-report-empirico-m6-rosetta-v0.2.md`](docs/analisi/05-report-empirico-m6-rosetta-v0.2.md)
 
 ---
 
@@ -13,42 +13,95 @@
 
 | ID | Decisione | Sintesi Operativa |
 |---|---|---|
-| `DEC-01` | **Core 100% Trasversale** | Semantica agnostica da JVM/Spring/Node/Python; target multipli pluggabili (Target #1 concreto = **JVM 21/25 LTS**). |
+| `DEC-01` | **Core 100% Trasversale** | Semantica agnostica da JVM/Spring/Node/Python; target multipli pluggabili (**Target #1 = JVM 21/25 LTS**, **Target #2 = WASM/WIT + JS/ESM** con `dag-index.json` Merkle identico). |
 | `DEC-02` | **3 KPI Co-Paritari** | Ottimizzazione congiunta di: (1) Token totali (scrittura + contesto + manutenzione), (2) Iterazioni fino al verde (`pass@1`, $R$, $R_{\text{fault}}$), (3) Costo/velocità di test e verifica. |
 | `DEC-03` | **Modello a 4 Costrutti** | Solo `Schema` (algebra + invarianti), `Port` (capability/bridge tipizzati), `Artifact` (funzionalità di alto livello = Dataflow + Effect DAG senza flusso imperativo), `Topology` (wiring statico). |
 | `DEC-04` | **Formato Fase 1 Pragmatico** | Grafo strutturato canonico ultra-compatto indirizzato per `node_id`, vincolabile da grammatica CFG/GBNF e modificabile con patch atomiche per nodo (niente DB binari custom in Fase 1). |
 | `DEC-05` | **Architettura Causale Errori** | Zero `null`/eccezioni, Total Error Algebra, `origin_node`, **Backward Dataflow Slicing**, **Deterministic Replay Capsule** (`< 5 ms`), **Unified AI Diagnostic Envelope** (40–100 token). |
-| `DEC-06` | **Polyglot Bridge Incrementale** | Astrazione agnostica `ForeignRegistry -> CapabilityStub -> Port` con sanitizzazione al confine; implementazione incrementale partendo da **Bridge #1 = Maven/JVM**. |
+| `DEC-06` | **Polyglot Bridge Incrementale** | Astrazione agnostica `ForeignRegistry -> CapabilityStub -> Port` con sanitizzazione al confine: **Bridge #1 Maven/JVM**, **Bridge #2 npm (`.d.ts`)**, **Bridge #3 PyPI (`.pyi`)**, **Bridge #4 WASM Component Model (`.wit`)**. |
 | `DEC-07` | **Umano "ai Morsetti" (Black-Box)** | Sviluppo interno black-box per l'umano; verifica esterna agnostica dall'implementazione su morsetti HTTP/OpenAPI + DB + File su disco + Certificato di Correttezza e Costo. |
-| `DEC-08` | **Benchmark a 2 Livelli** | **Livello 1 (`Bench-01`)**: app 3-tier da 6 endpoint (REST + validazione + DB + scrittura atomica file) + 3 manutenzioni + 3 fault-injection. **Livello 2**: `RealWorld (Conduit)` + export file. |
+| `DEC-08` | **Benchmark a 2 Livelli** | **Livello 1 (`Bench-01`)**: app 3-tier da 7 endpoint (REST + validazione + DB + scrittura atomica file) + 3 manutenzioni + 3 fault-injection. **Livello 2**: `RealWorld (Conduit)` + export file (`21` endpoint + `RW-MNT-1..3`). |
 
 ---
 
 ## 2. Roadmap & Milestone Tracker
 
 - [x] **M0 — Fondazione, Team Skill & Analisi v0.1**: Definizione obiettivi, benchmark, differenziatori competitivi e documentazione persistente disaccoppiata.
-- [ ] **M1 — Morsetti Black-Box `Bench-01` & Baseline Concreta #1**: Specifica OpenAPI + suite black-box HTTP/DB/FS + 3 harness fault-injection + implementazione Baseline #1 (Java 21 / Spring Boot) con raccolta metrica iniziale.
-- [ ] **M2 — Schema Canonico Rosetta v0.1 & Prototipo Compilatore/Runner**: Grammatica CFG/GBNF, IR `HIR -> MIR -> LIR`, Emitter JVM Target #1 + Maven Bridge #1 (JDBC/HTTP/FS), Unified Causal Envelope, Backward Slicing e Replay Capsules.
-- [ ] **M3 — `Bench-01` in Rosetta v0.1**: Implementazione completa dei 6 endpoint in Rosetta, verifica `100%` ai medesimi morsetti black-box di M1, test pure-effect e Replay Capsules `< 5 ms`.
-- [ ] **M4 — Benchmark Empirico #1 (Dati Reali)**: Confronto misurato su `>= 2` tokenizer + iterazioni ($R$, $R_{\text{fault}}$) per creazione da zero, 3 task di manutenzione e 3 fault-injection vs Baseline #1 (+ confronto architetturale con Vera / Codong / ilo).
-- [ ] **M5 — Scalata a Livello 2 (`RealWorld Conduit`) & Nuovi Bridge/Target**: Verifica di scalabilità sub-lineare del contesto su 20+ endpoint ed estensione ad altri ecosistemi (npm / PyPI / WASM).
+- [x] **M1 — Morsetti Black-Box `Bench-01` & Baseline Concreta #1**: Specifica OpenAPI + suite black-box HTTP/DB/FS (`23/23`) + 3 harness fault-injection (`FLT-1..3`) + Baseline #1 (`Java 21 / Spring Boot 4.2.0`) con certificato multi-tokenizer completo.
+- [x] **M2 — Schema Canonico Rosetta v0.1 & Prototipo Compilatore/Runner**: Grammatica LL(1)/GBNF ([`rosetta-v0.1.gbnf`](compiler/src/main/resources/grammar/rosetta-v0.1.gbnf)), protocollo patch NDJSON (`12` op), pipeline `Frontend -> HIR -> MIR -> LIR`, 5 gate statici + Maranget + linearità `@linear`, Emitter JVM 21 (`v65.0`, `-Xverify:all` su JDK 21 & JDK 26), `CapabilityBytecodeVerifier`, Maven Bridge #1 (`JdbcDbPort`/`NioFsPort`/`LoomHttpServer`/`MavenBridgeHarvester`), Privacy Scrubber GDPR, Unified Causal Envelope (`61–96` token live) e Replay Capsules (`< 5 ms`).
+- [x] **M3 — `Bench-01` in Rosetta v0.1**: Applicazione completa dei 6 endpoint `/records` + `/health` in Rosetta v0.1 canonico ([`examples/bench-01-rosetta/`](examples/bench-01-rosetta/)), compilata in `bench-01-rosetta.jar` (`-Xverify:all`, zero pinning), parità `100%` ai medesimi morsetti black-box di M1 (`23/23` + `FLT-1..3` al 1° run, `R = 1`, avvio `568 ms`), suite pure-effect `TestPure` in `40.97 ms` cold / `5.41 ms` warm (`< 1 s`), Replay Capsules `0.230 ms` (`FLT-1B`) / `0.337 ms` (`FLT-2`), Certificato M3 multi-tokenizer completo (`-82.33%` `o200k` / `-82.21%` `cl100k` / `-82.90%` `gemma_sp`).
+- [x] **M4 — Benchmark Empirico #1 (Dati Reali: Manutenzioni `MNT-1..3` & Riparazione Fault `R_fault`)**: Evoluzione `v0.1 -> v0.2` (`MNT-1..3`) verificata al `100%` su entrambi gli stack (`26/26` test black-box M4 + `3/3` fault); risparmio manutenzione **`-80.77%` `o200k` / `-80.59%` `cl100k` / `-81.79%` `gemma_sp`** (`R_mnt = 1` vs `2`); trial ciechi di riparazione fault (`FLT-1..3`) con mediana **`R_fault = 1`**, risparmio diagnostico **`-97.86%`..`-98.12%`**, risparmio loop totale **`-89.39%`..`-90.20%`** e Replay Capsule `0.359–1.954 ms`; report [`03-report-empirico-m4-rosetta-v0.1.md`](docs/analisi/03-report-empirico-m4-rosetta-v0.1.md).
+- [x] **M5 — Scalata a Livello 2 (`RealWorld Conduit`, 21 Endpoint), Bridge Polyglot #2–#4 & Target #2 (`WASM/WIT`)**: Implementata e verificata al `100%` l'app `RealWorld Conduit + Atomic File Export` (`21` endpoint: Auth JWT HMAC-SHA256, PBKDF2, profili/follows M:N, articoli/feed/favoriti/tag, commenti, export JSON+Markdown con SHA-256) in Rosetta (`v0.1 -> v0.2` via `18` op NDJSON `RW-MNT-1..3`) e Baseline #1 (`Java 21 / Spring Boot 4.2.0`, `v0.1 -> v0.2`); parità black-box **`100%`** (`13/13` casi, `21/21` endpoint, zero leak GDPR, `0` VT pinning), risparmio app `v0.2` **`-67.82%` `o200k` / `-67.65%` `cl100k` / `-68.54%` `gemma_sp`** (`-70.47%` vs app+test), contesto manutenzione **`-64.80%`** pure slice (**`-52.08%`** con Tier-0 Route Index `505` tok, elasticità sub-lineare $\alpha = 0.657$, localizzazione $\lambda_{\text{ctx}}$ dimezzata da `31.19%` a `16.01%`), output modifica **`-66.49%`**, boot **`892 ms`** vs `5,670 ms` (`6.36x`), `TestPure` **`6.47 ms`** warm (`74.02 ms` cold); aggiunti **Polyglot Bridges #2–#4** (`NpmBridgeHarvester`, `PypiBridgeHarvester`, `WitBridgeHarvester`), **Target #2 `WasmWitBackend`** (`.wasm` `22,149 B` validato da V8 + `WasmCapabilityVerifier` + `dag-index.json` Merkle **100% identico** a JVM) e comandi CLI `rosettac index`, `rosettac slice`, `rosettac stub <maven|npm|pypi|wasm:wit>`, `rosettac compile --target wasm:wit|js:esm`; **`70/70`** test JUnit 5 PASS (JaCoCo `:compiler` `88.00%` linee, `:runtime-jvm` `82.50%` linee); report [`04-report-empirico-m5-rosetta-v0.1.md`](docs/analisi/04-report-empirico-m5-rosetta-v0.1.md).
+- [x] **M6 — Rosetta v0.2: Error-Policy Compaction, Verifica Formale SMT (`stage: "SMT"`) & Host Runtime WASM/WIT End-to-End**: Introdotta grammatica [`rosetta-v0.2.gbnf`](compiler/src/main/resources/grammar/rosetta-v0.2.gbnf) con clausole riusabili e tipizzate `policy` / `use policy` / `| @Policy(...)` / `serve *` e proiezione deterministica $\Pi_{\Delta(n)}$ (Maranget `100%`, gate GDPR `SENSITIVE_ERROR_LEAK`, retrocompatibilità Merkle al bit su `v0.1`); applicata a [`examples/realworld-rosetta-m6/`](examples/realworld-rosetta-m6/) tagliando `realworld.ros` del **`-39.91%` `o200k` / `-39.67%` `cl100k` / `-40.12%` `gemma_sp`** (`8,264` $\to$ **`4,966` tok**), portando il risparmio app contro Java/Spring a **`-79.60%`** (`5,718` vs `28,033` tok, `-81.28%` vs app+test) e riducendo l'elasticità di crescita da $\alpha_{\text{repo}} = 1.174$ a **`0.759` (`< 0.85`)**; integrato il verificatore formale SMT [`dev.rosetta.compiler.smt`](compiler/src/main/java/dev/rosetta/compiler/smt/) + `rosettac smt` (**`68` obblighi `UNSAT`** su `RealWorld M6`, controesempi deterministici **`75–98` tok `< 100`**, redazione `<REDACTED:SECRET>/<REDACTED:PII>`, fail-closed `SMT_UNDECIDABLE`); esteso `WasmWitBackend` + [`wasm-host-runner.mjs`](benchmarks/bench-01-terminals/suite-m5/wasm-host-runner.mjs) superando al **`100%` (`13/13` casi, `21/21` endpoint)** la suite black-box M5 su Target #2 `wasm:wit` in **`542.32 ms`** (boot **`159 ms`**, `35.66x` vs Spring Boot, `.wasm` `22,157 B`, `dag-index.json` identico a JVM); **`77/77`** test JUnit 5 PASS (JaCoCo `:compiler` **`87.20%`** linee, `:runtime-jvm` **`82.50%`** linee); report [`05-report-empirico-m6-rosetta-v0.2.md`](docs/analisi/05-report-empirico-m6-rosetta-v0.2.md).
 
 ---
 
-## 3. KPI Scoreboard (Live)
+## 3. KPI Scoreboard (Live — Certificato M1–M6)
 
-| Metrica | Baseline #1 (Java/Spring) | Rosetta v0.1 | Target | Stato |
+| Metrica | Baseline #1 (Java/Spring) | Rosetta (v0.1 / v0.2) | Target | Stato |
 |---|---|---|---|---|
-| Token totali costruzione `Bench-01` (multi-tokenizer) | `TBD (M1)` | `TBD (M4)` | `<= -60%` vs Baseline | In attesa |
-| Iterazioni a convergenza costruzione (`R`) | `TBD (M1)` | `TBD (M4)` | `<= 1` (syntax `pass@1 ~100%`) | In attesa |
-| Token totali 3 task di manutenzione (`MNT-1..3`) | `TBD (M1)` | `TBD (M4)` | `<= -70%` vs Baseline | In attesa |
-| Iterazioni riparazione fault-injection (`R_fault`) | `TBD (M1)` | `TBD (M4)` | Mediana `<= 1` | In attesa |
-| Tempo esecuzione suite core logica/effetti | `TBD (M1)` | `TBD (M3)` | `< 1s` (in-memory pure handlers) | In attesa |
-| Parità ai morsetti black-box (`Bench-01`) | `TBD (M1)` | `TBD (M3)` | `100%` pass identico | In attesa |
+| **Livello 1 (`N = 7`)** — Token costruzione `Bench-01` `v0.1` (`M1` vs `M3`) | `12,318` `o200k` / `11,903` `cl100k` / `14,842` `gemma_sp` (`33` file, `1,485` LOC); con test: `18,930` / `18,050` / `22,576` | **`2,176` `o200k` / `2,118` `cl100k` / `2,538` `gemma_sp`** (`3` file, `181` LOC, **`-82.33%` / `-82.21%` / `-82.90%`**) | `<= -60%` vs Baseline | **Superato (M3)** |
+| **Livello 1 (`N = 7`)** — Token app `Bench-01` `v0.2` (`M4`, post `MNT-1..3`) | `13,774` `o200k` / `13,322` `cl100k` / `16,564` `gemma_sp` (`36` file); con test: `22,182` / `21,140` / `26,299` | **`2,484` `o200k` / `2,419` `cl100k` / `2,891` `gemma_sp`** (`3` file, `194` LOC, **`-81.97%`** vs app, **`-88.80%`** vs app+test) | `<= -60%` vs Baseline | **Superato (M4)** |
+| **Livello 1 (`N = 7`)** — Manutenzioni `MNT-1..3` (`T_ctx + T_edit`) | `16,476` `o200k` / `15,901` `cl100k` / `19,768` `gemma_sp` (`R_mnt = 2`, `20` file app) | **`3,168` `o200k` / `3,086` `cl100k` / `3,599` `gemma_sp`** (`R_mnt = 1`, `18` op NDJSON, **`-80.77%` / `-80.59%` / `-81.79%`**) | `<= -70%` vs Baseline | **Superato (M4)** |
+| **Livello 1 (`N = 7`)** — Loop riparazione fault (`FLT-1..3`) & Replay | `17,055` / `16,803` / `21,332` tok (`R_fault = 1`; log bloat `7,908` tok) | **`1,810` / `1,756` / `2,091` tok** (**`-89.39%`..`-90.20%`**; envelope `169` tok **`-97.86%`**; Replay `0.36–1.95 ms`) | Mediana `<= 1`, `< 5 ms` | **Superato (M4)** |
+| **Livello 2 (`N = 21`)** — Token app `RealWorld Conduit` (`M5` $\to$ **`M6 v0.2`**) | `28,033` `o200k` / `27,023` `cl100k` / `33,548` `gemma_sp` (`70` file, `3,581` LOC); con test: `30,541` / `29,348` / `36,379` | M5: `9,020` (`-67.82%`) $\to$ **M6 `v0.2`: `5,718` `o200k` / `5,563` `cl100k` / `6,679` `gemma_sp`** (`3` file, `537` LOC; `.ros`: **`-39.91%`** vs M5; **`-79.60%`** vs Java app, **`-81.28%`** vs Java+test) | `-30..40%` sul `.ros`, `<= -60%` vs Java | **Superato (M6)** |
+| **Scalabilità (`N=7 -> N=21`, `3x`)** — Elasticità $\alpha_{\text{repo}}$ & Slice `T_ctx` | $\alpha_{\text{repo}} = 0.647$ (`28,033` tok = `4.90x` Rosetta M6) · `T_ctx`: `11,907` tok | $\alpha_{\text{repo}}$: `1.174` (M5) $\to$ **`0.759` `o200k` / `0.758` `cl100k` / `0.762` `gemma_sp`** (`2.30x` su $3\times$ ep) · `T_ctx` Pure Slice M6: **`3,666` / `3,565` / `4,247`** (**`-69.21%`** vs Java) | $\alpha_{\text{repo}} < 0.85$ | **Superato (M6)** |
+| **Verifica Formale SMT Compile-Time (`stage: "SMT"`)** | `0` prove statiche (solo test runtime) | **`68` obblighi SMT-LIB 2.6 dimostrati `UNSAT`** su `RealWorld M6` (`.smt2` `4,281` LOC); controesempi live **`75–98` tok** (`o200k`), scrubbing GDPR `<REDACTED:*>` | `< 100` tok per controesempio | **Superato (M6)** |
+| **Livello 2 (`N = 21`)** — Parità Black-Box Multi-Target (`JVM` + `WASM/WIT`) | `100%` (`13/13`, `21/21` ep in `1,625.6 ms`, boot `5,670 ms`, JAR `60.59 MB`) | **Target #1 JVM**: **`100%`** (`816.16 ms`, boot **`752 ms`**, JAR `6.97 MB`) · **Target #2 WASM/WIT**: **`100%`** (`13/13`, `21/21` ep in **`542.32 ms`**, boot **`159 ms`** `35.66x`, `.wasm` **`22,157 B`**, `dag-index.json` Merkle identico) | `100%` pass su entrambi i target | **Superato (M6)** |
+| **Multi-Target & Polyglot Bridges (`DEC-01` & `DEC-06`)** | Solo JVM / Maven | **4 Bridges** (`maven`, `npm`, `pypi`, `wasm:wit`) + **2 Runtime Esecutivi Certificati** (`jvm:21` Loom + `wasm:wit` Node/V8/SQLite) | `>= 2` target esecutivi & bridge | **Superato (M6)** |
+
+### 3.1 Riferimenti & Artefatti M1
+
+- **Contratto e Morsetti Black-Box (`v0.1`)**: [`benchmarks/bench-01-terminals/`](benchmarks/bench-01-terminals/) ([OpenAPI 3.1](benchmarks/bench-01-terminals/spec/bench-01-openapi.yaml), [Schema SQL](benchmarks/bench-01-terminals/spec/schema.sql), [Failure Matrix](benchmarks/bench-01-terminals/spec/failure-matrix.json), [Spec Manutenzioni MNT-1..3](benchmarks/bench-01-terminals/spec/maintenance-tasks.md))
+- **Baseline #1 (`v0.1` — Java 21 / Spring Boot 4.2.0)**: [`benchmarks/baseline-java-spring/`](benchmarks/baseline-java-spring/)
+- **Certificato M1 (JSON & Markdown)**: [`baseline-java-spring-m1.md`](benchmarks/bench-01-terminals/metrics/reports/baseline-java-spring-m1.md) · [`baseline-java-spring-m1.json`](benchmarks/bench-01-terminals/metrics/reports/baseline-java-spring-m1.json)
+
+### 3.2 Riferimenti & Artefatti M2
+
+- **Specifica Congelata M2 & Grammatica GBNF**: [`docs/analisi/02-specifica-m2-rosetta-v0.1.md`](docs/analisi/02-specifica-m2-rosetta-v0.1.md) · [`rosetta-v0.1.gbnf`](compiler/src/main/resources/grammar/rosetta-v0.1.gbnf) (`1,282` `o200k` / `1,271` `cl100k` / `1,445` `gemma_sp` token)
+- **Compilatore (`:compiler`)**: [`compiler/`](compiler/) — `RosettaLexer`/`RosettaParser` LL(1), `CanonicalFormatter`, `NodePatchEngine`, `MerkleHasher`, `HirLowerer`, `StaticChecker`, `RefinementValidator`, `MarangetExhaustivenessChecker`, `MirModule`, `LirModule`, `SqlDdlSynthesizer`, `MavenBridgeHarvester`, `AsmClassfileBackend V21`, `CapabilityBytecodeVerifier`, `UberJarPackager`, `RosettaCli`.
+- **Runtime JVM & Bridge #1 (`:runtime-jvm`)**: [`runtime-jvm/`](runtime-jvm/) — `LoomHttpServer` pin-free su Virtual Threads, `StrictJsonCodec`, `JdbcDbPort`, `NioFsPort`, `ExtPortAdapter`, `Mem*Port`, `PrivacyScrubber`, `BackwardDataflowSlicer`, `UnifiedDiagnosticEnvelope`, `ReplayCapsuleRecorder`, `ReplayRunner < 5 ms`.
+
+### 3.3 Riferimenti & Artefatti M3
+
+- **Applicazione `Bench-01` `v0.1` in Rosetta**: [`examples/bench-01-rosetta/`](examples/bench-01-rosetta/) ([`src/bench01.ros`](examples/bench-01-rosetta/src/bench01.ros) — `155` LOC).
+- **Certificato M3**: [`bench-01-rosetta-m3.md`](benchmarks/bench-01-terminals/metrics/reports/bench-01-rosetta-m3.md) · [`bench-01-rosetta-m3.json`](benchmarks/bench-01-terminals/metrics/reports/bench-01-rosetta-m3.json).
+
+### 3.4 Riferimenti & Artefatti M4
+
+- **Report Empirico Comparativo M4**: [`docs/analisi/03-report-empirico-m4-rosetta-v0.1.md`](docs/analisi/03-report-empirico-m4-rosetta-v0.1.md)
+- **Applicazione Evoluta `Bench-01` `v0.2` (`MNT-1..3`)**: [`examples/bench-01-rosetta-m4/`](examples/bench-01-rosetta-m4/) · Baseline #1: [`benchmarks/baseline-java-spring-m4/`](benchmarks/baseline-java-spring-m4/).
+- **Certificati M4**: [`bench-01-rosetta-m4-m4.md`](benchmarks/bench-01-terminals/metrics/reports/bench-01-rosetta-m4-m4.md) · [`baseline-java-spring-m4-m4.md`](benchmarks/bench-01-terminals/metrics/reports/baseline-java-spring-m4-m4.md).
+
+### 3.5 Riferimenti & Artefatti M5
+
+- **Report Empirico Comparativo M5**: [`docs/analisi/04-report-empirico-m5-rosetta-v0.1.md`](docs/analisi/04-report-empirico-m5-rosetta-v0.1.md) · JSON grezzo: [`bench-out/m5-empirical-metrics.json`](bench-out/m5-empirical-metrics.json)
+- **Applicazioni `RealWorld Conduit` (21 Endpoint) in Rosetta**:
+  - `v0.1`: [`examples/realworld-rosetta/`](examples/realworld-rosetta/) ([`src/realworld.ros`](examples/realworld-rosetta/src/realworld.ros))
+  - `v0.2` (`RW-MNT-1..3`): [`examples/realworld-rosetta-m5/`](examples/realworld-rosetta-m5/) ([`src/realworld.ros`](examples/realworld-rosetta-m5/src/realworld.ros), patch NDJSON [`rw-mnt-1-reading-time.ndjson`](examples/realworld-rosetta-m5/patches/rw-mnt-1-reading-time.ndjson), [`rw-mnt-2-locked-guard.ndjson`](examples/realworld-rosetta-m5/patches/rw-mnt-2-locked-guard.ndjson), [`rw-mnt-3-markdown-sha256.ndjson`](examples/realworld-rosetta-m5/patches/rw-mnt-3-markdown-sha256.ndjson))
+- **Baseline #1 `RealWorld Conduit` (Java 21 / Spring Boot 4.2.0)**:
+  - `v0.1`: [`benchmarks/baseline-java-spring-realworld/`](benchmarks/baseline-java-spring-realworld/)
+  - `v0.2` (`RW-MNT-1..3`): [`benchmarks/baseline-java-spring-realworld-m5/`](benchmarks/baseline-java-spring-realworld-m5/)
+- **Morsetti Black-Box & Audit M5**: [`spec/realworld-m5-openapi.yaml`](benchmarks/bench-01-terminals/spec/realworld-m5-openapi.yaml) · [`suite-m5/run-blackbox-m5.mjs`](benchmarks/bench-01-terminals/suite-m5/run-blackbox-m5.mjs) · [`suite-m5/run-target-m5.mjs`](benchmarks/bench-01-terminals/suite-m5/run-target-m5.mjs) · [`metrics/measure-m5-benchmark.mjs`](benchmarks/bench-01-terminals/metrics/measure-m5-benchmark.mjs)
+- **Estensioni Compilatore & Runtime M5 (`70/70` test JUnit 5 PASS, JaCoCo `:compiler` `88.00%` linee / `:runtime-jvm` `82.50%` linee)**:
+  - Port Auth & DB Relazionale: [`AuthPort.java`](runtime-jvm/src/main/java/dev/rosetta/runtime/port/auth/AuthPort.java), [`JwtAuthPort.java`](runtime-jvm/src/main/java/dev/rosetta/runtime/port/auth/JwtAuthPort.java), [`PureAuthPort.java`](runtime-jvm/src/main/java/dev/rosetta/runtime/port/auth/PureAuthPort.java), [`DbFilterPredicate.java`](runtime-jvm/src/main/java/dev/rosetta/runtime/port/db/DbFilterPredicate.java)
+  - Polyglot Bridges #2–#4: [`NpmBridgeHarvester.java`](compiler/src/main/java/dev/rosetta/compiler/bridge/npm/NpmBridgeHarvester.java), [`PypiBridgeHarvester.java`](compiler/src/main/java/dev/rosetta/compiler/bridge/pypi/PypiBridgeHarvester.java), [`WitBridgeHarvester.java`](compiler/src/main/java/dev/rosetta/compiler/bridge/wit/WitBridgeHarvester.java)
+  - Target #2 WASM/WIT: [`WasmWitBackend.java`](compiler/src/main/java/dev/rosetta/compiler/backend/wasm/WasmWitBackend.java), [`WasmCapabilityVerifier.java`](compiler/src/main/java/dev/rosetta/compiler/backend/wasm/WasmCapabilityVerifier.java)
+  - Test M5: [`AuthAndRelationalPortsM5Test.java`](runtime-jvm/src/test/java/dev/rosetta/runtime/port/auth/AuthAndRelationalPortsM5Test.java), [`PolyglotBridgesAndWasmTargetM5Test.java`](compiler/src/test/java/dev/rosetta/compiler/PolyglotBridgesAndWasmTargetM5Test.java), [`RealWorldRosettaM5VerificationTest.java`](compiler/src/test/java/dev/rosetta/compiler/RealWorldRosettaM5VerificationTest.java)
+
+### 3.6 Riferimenti & Artefatti M6 (`Rosetta v0.2`)
+
+- **Report Empirico Comparativo M6**: [`docs/analisi/05-report-empirico-m6-rosetta-v0.2.md`](docs/analisi/05-report-empirico-m6-rosetta-v0.2.md) · JSON grezzo: [`bench-out/m6-empirical-metrics.json`](bench-out/m6-empirical-metrics.json) · Bundle SMT-LIB 2.6: [`bench-out/realworld-rosetta-m6.smt2`](bench-out/realworld-rosetta-m6.smt2) · Envelope SMT live: [`bench-out/m6-smt-envelopes.jsonl`](bench-out/m6-smt-envelopes.jsonl)
+- **Grammatica & Error-Policy Compaction (`v0.2`)**: [`rosetta-v0.2.gbnf`](compiler/src/main/resources/grammar/rosetta-v0.2.gbnf) (`1,394` `o200k` / `1,382` `cl100k` / `1,576` `gemma_sp` tok), [`PolicyExpander.java`](compiler/src/main/java/dev/rosetta/compiler/hir/PolicyExpander.java), [`examples/realworld-rosetta-m6/`](examples/realworld-rosetta-m6/) ([`src/realworld.ros`](examples/realworld-rosetta-m6/src/realworld.ros) — `461` LOC, `4,966` tok `o200k`).
+- **Motore Formale SMT (`stage: "SMT"`)**: [`SmtSort.java`](compiler/src/main/java/dev/rosetta/compiler/smt/SmtSort.java), [`SmtExpr.java`](compiler/src/main/java/dev/rosetta/compiler/smt/SmtExpr.java), [`SmtObligation.java`](compiler/src/main/java/dev/rosetta/compiler/smt/SmtObligation.java), [`SmtLib2Emitter.java`](compiler/src/main/java/dev/rosetta/compiler/smt/SmtLib2Emitter.java), [`DeterministicSmtSolver.java`](compiler/src/main/java/dev/rosetta/compiler/smt/DeterministicSmtSolver.java), [`SmtVerificationEngine.java`](compiler/src/main/java/dev/rosetta/compiler/smt/SmtVerificationEngine.java).
+- **Target #2 WASM/WIT End-to-End & Metriche M6**: [`WasmIrSerializer.java`](compiler/src/main/java/dev/rosetta/compiler/backend/wasm/WasmIrSerializer.java), [`WasmWitBackend.java`](compiler/src/main/java/dev/rosetta/compiler/backend/wasm/WasmWitBackend.java), [`wasm-host-runner.mjs`](benchmarks/bench-01-terminals/suite-m5/wasm-host-runner.mjs), [`measure-m6-benchmark.mjs`](benchmarks/bench-01-terminals/metrics/measure-m6-benchmark.mjs).
+- **Test M6 (`77/77` test JUnit 5 totali PASS, JaCoCo `:compiler` `87.20%` linee / `:runtime-jvm` `82.50%` linee)**: [`PolicyCompactionComplianceM6Test.java`](compiler/src/test/java/dev/rosetta/compiler/PolicyCompactionComplianceM6Test.java), [`SmtVerificationAndScrubbingM6Test.java`](compiler/src/test/java/dev/rosetta/compiler/SmtVerificationAndScrubbingM6Test.java), [`WasmEndToEndRealWorldM6Test.java`](compiler/src/test/java/dev/rosetta/compiler/WasmEndToEndRealWorldM6Test.java).
 
 ---
 
-## 4. Prossimo Passo Immediato
+## 4. Prossimo Passo Immediato (Roadmap M7 — Opzionale)
 
-1. Creazione repository GitHub da parte dell'utente e primo push dello stato `M0`.
-2. Avvio **M1**: costruzione dei **morsetti black-box di `Bench-01`** (`benchmarks/bench-01-terminals/`) e della **Baseline #1** (`benchmarks/baseline-java-spring/`).
+Avvio **M7 — Rosetta v0.3: Baseline Transversali #2/#3 (TypeScript/Python), Constrained Decoding GBNF Live & Replay Capsules Cross-Target (`JVM <-> WASM`)**:
+1. **Confronto Multi-Baseline (`TS/Fastify` & `Python/FastAPI`)**: estendere il benchmark empirico `RealWorld Conduit` (21 endpoint) contro baseline TypeScript e Python sugli stessi morsetti `run-blackbox-m5.mjs`.
+2. **Replay Capsules Portabili Cross-Target (`JVM <-> WASM`)**: riprodurre in `< 5 ms` su Target #2 WASM una `ReplayCapsule` registrata su Target #1 JVM (e viceversa) sfruttando l'identità Merkle `dag-index.json`.
+3. **Generazione Vincolata Live con `rosetta-v0.2.gbnf`**: misurare `pass@1` con decodifica vincolata GBNF/CFG su modelli open-weights e frontier.

@@ -1,0 +1,461 @@
+module realworld_rosetta
+
+schema ExportFormat = enum[JSON, MARKDOWN]
+
+schema Email = str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+
+schema Username = str(1..40, ~"^[A-Za-z0-9._-]+$")
+
+schema Password = str(8..128, ~"^.*\\S.*$")
+
+schema Slug = str(1..140, ~"^[a-z0-9-]+$")
+
+schema TagName = str(1..32, ~"^[a-z0-9-]+$")
+
+@table("users")
+schema User {
+  @pk id: uuid,
+  @unique("uq_users_email") @pii email: Email,
+  @unique("uq_users_username") @pseudo username: Username,
+  @secret passwordHash: str(1..255),
+  @pii bio: str(0..300) = "",
+  @pii image: opt[str(1..255)],
+  createdAt: time,
+  updatedAt: time
+}
+
+@table("follows")
+schema Follow {
+  @pk id: uuid,
+  followerId: uuid,
+  followedId: uuid,
+  createdAt: time
+}
+
+@table("articles")
+schema Article {
+  @pk id: uuid,
+  @unique("uq_articles_slug") slug: Slug,
+  title: str(1..160, ~"^.*\\S.*$"),
+  description: str(1..300, ~"^.*\\S.*$"),
+  body: str(1..10000, ~"^.*\\S.*$"),
+  tagList: list[TagName],
+  authorId: uuid,
+  @pseudo authorUsername: Username,
+  favoritesCount: int(>=0) = 0,
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time,
+  readingTimeMinutes: int(>=1) = 1,
+  locked: bool = false
+}
+
+@table("favorites")
+schema Favorite {
+  @pk id: uuid,
+  userId: uuid,
+  articleId: uuid,
+  createdAt: time
+}
+
+@table("comments")
+schema Comment {
+  @pk id: uuid,
+  articleId: uuid,
+  authorId: uuid,
+  @pseudo authorUsername: Username,
+  body: str(1..2000, ~"^.*\\S.*$"),
+  createdAt: time
+}
+
+schema RegisterUserReq {
+  @pii email: Email,
+  @pseudo username: Username,
+  @secret password: Password
+}
+
+schema LoginUserReq {
+  @pii email: Email,
+  @secret password: Password
+}
+
+schema UpdateUserReq {
+  @pii email: opt[Email],
+  @pseudo username: opt[Username],
+  @secret password: opt[Password],
+  @pii bio: opt[str(0..300)],
+  @pii image: opt[str(1..255)]
+}
+
+schema AuthUserRes {
+  id: uuid,
+  @pii email: str(3..120),
+  @pseudo username: str(1..40),
+  @pii bio: str(0..300),
+  @pii image: opt[str(1..255)],
+  @secret token: str(1..512)
+}
+
+schema ProfileRes {
+  @pseudo username: str(1..40),
+  @pii bio: str(0..300),
+  @pii image: opt[str(1..255)],
+  following: bool
+}
+
+schema CreateArticleReq = pick[Article, title, description, body, tagList]
+
+schema UpdateArticleReq = extend[pick[Article, title, description, body, tagList], {expectedVersion: int(>=1), locked: opt[bool]}]
+
+schema ListArticlesQuery {
+  tag: opt[TagName],
+  @pseudo author: opt[Username],
+  @pseudo favorited: opt[Username],
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+schema FeedQuery {
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+schema CreateCommentReq = pick[Comment, body]
+
+schema CommentsRes {
+  comments: list[Comment]
+}
+
+schema TagsRes {
+  tags: list[str]
+}
+
+schema ExportArticleReq {
+  format: opt[ExportFormat]
+}
+
+schema ExportArticleRes {
+  articleId: uuid,
+  slug: str(1..140),
+  format: ExportFormat,
+  fileName: str(1..255),
+  bytesWritten: int(>=1),
+  exportedAt: time,
+  checksumSha256: str(64..64, ~"^[0-9a-f]{64}$")
+}
+
+schema HealthRes {
+  status: str(1..8)
+}
+
+policy HttpStd {
+  | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+  | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database error", [])
+}
+
+policy NotFound404(code: str, msg: str) {
+  | NotFound -> Http.fail(404, code, "NOT_FOUND", msg, [])
+}
+
+policy Unique409(code: str, msg: str) {
+  | Unique(constraint) -> Http.fail(409, code, "DB_CONSTRAINT", msg, [])
+}
+
+policy ArtStd {
+  | NotFound -> Http.fail(404, "ARTICLE_NOT_FOUND", "NOT_FOUND", "Article not found", [])
+  | ForbiddenAuthor -> Http.fail(403, "FORBIDDEN_AUTHOR", "SECURITY", "Forbidden", [])
+  | ArticleLocked -> Http.fail(409, "ARTICLE_LOCKED", "INVARIANT", "Article is locked", [])
+  | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Optimistic lock conflict", [])
+  | FsIo(errno, msg) -> Http.fail(503, "EXPORT_IO_FAILURE", "FS_IO", "Failed exporting article file", [])
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact User.Register [Http, Db, Auth, Clock, Id] -> HttpOut {
+  on http POST "/api/users"
+  use policy HttpStd, Unique409("DUPLICATE_USER", "Email or username already exists")
+  body = Http.bind[RegisterUserReq]("body")
+  id = Id.uuid()
+  now = Clock.now()
+  pwHash = Auth.hashPassword(body.password)
+  row = {id: id, email: body.email, username: body.username, passwordHash: pwHash, bio: "", image: None, createdAt: now, updatedAt: now}
+  saved = Db.insert[User]("users", row)
+  tok = Auth.issueToken(id)
+  emit Http.reply(201, {id: id, email: saved.email, username: saved.username, bio: saved.bio, image: saved.image, token: tok})
+}
+
+artifact User.Login [Http, Db, Auth] -> HttpOut {
+  on http POST "/api/users/login"
+  use policy HttpStd
+  body = Http.bind[LoginUserReq]("body")
+  u = Db.getBy[User]("users", "email", body.email)
+    | NotFound -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+  pwOk = guard Auth.verifyPassword(body.password, u.passwordHash) else BadCreds
+    | BadCreds -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+  tok = Auth.issueToken(u.id)
+  emit Http.reply(200, {id: u.id, email: u.email, username: u.username, bio: u.bio, image: u.image, token: tok})
+}
+
+artifact User.Current [Http, Db, Auth] -> HttpOut {
+  on http GET "/api/user"
+  use policy HttpStd, NotFound404("USER_NOT_FOUND", "User not found")
+  uid = Http.requireAuth()
+  u = Db.get[User]("users", uid)
+  tok = Auth.issueToken(u.id)
+  emit Http.reply(200, {id: u.id, email: u.email, username: u.username, bio: u.bio, image: u.image, token: tok})
+}
+
+artifact User.Update [Http, Db, Auth, Clock] -> HttpOut {
+  on http PUT "/api/user"
+  use policy HttpStd, NotFound404("USER_NOT_FOUND", "User not found"), Unique409("DUPLICATE_USER", "Email or username already exists")
+  uid = Http.requireAuth()
+  body = Http.bind[UpdateUserReq]("body")
+  cur = Db.get[User]("users", uid)
+  now = Clock.now()
+  nextEmail = match body.email { | Some(v) -> v | None -> cur.email }
+  nextUser = match body.username { | Some(v) -> v | None -> cur.username }
+  nextBio = match body.bio { | Some(v) -> v | None -> cur.bio }
+  nextImg = match body.image { | Some(v) -> Some(v) | None -> cur.image }
+  nextPw = match body.password { | Some(p) -> Auth.hashPassword(p) | None -> cur.passwordHash }
+  upd = Db.updateBy[User]("users", uid, {email: nextEmail, username: nextUser, bio: nextBio, image: nextImg, passwordHash: nextPw, updatedAt: now})
+  tok = Auth.issueToken(upd.id)
+  emit Http.reply(200, {id: upd.id, email: upd.email, username: upd.username, bio: upd.bio, image: upd.image, token: tok})
+}
+
+artifact Profile.Get [Http, Db] -> HttpOut {
+  on http GET "/api/profiles/{username}"
+  use policy HttpStd, NotFound404("PROFILE_NOT_FOUND", "Profile not found")
+  me = Http.optionalAuth()
+  uname = Http.bind[Username]("path.username")
+  prof = Db.getBy[User]("users", "username", uname)
+  isFollowing = Db.exists("follows", {followerId: me, followedId: prof.id})
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: isFollowing})
+}
+
+artifact Profile.Follow [Http, Db] -> HttpOut {
+  on http POST "/api/profiles/{username}/follow"
+  use policy HttpStd, NotFound404("PROFILE_NOT_FOUND", "Profile not found")
+  uid = Http.requireAuth()
+  uname = Http.bind[Username]("path.username")
+  prof = Db.getBy[User]("users", "username", uname)
+  notSelf = guard uid != prof.id else SelfFollow
+    | SelfFollow -> Http.fail(422, "SELF_FOLLOW_FORBIDDEN", "INVARIANT", "Cannot follow yourself", [])
+  linked = Db.link("follows", "followerId", uid, "followedId", prof.id)
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: true})
+}
+
+artifact Profile.Unfollow [Http, Db] -> HttpOut {
+  on http DELETE "/api/profiles/{username}/follow"
+  use policy HttpStd, NotFound404("PROFILE_NOT_FOUND", "Profile not found")
+  uid = Http.requireAuth()
+  uname = Http.bind[Username]("path.username")
+  prof = Db.getBy[User]("users", "username", uname)
+  unlinked = Db.unlink("follows", "followerId", uid, "followedId", prof.id)
+  emit Http.reply(200, {username: prof.username, bio: prof.bio, image: prof.image, following: false})
+}
+
+artifact Article.Create [Http, Db, Clock, Id, Str] -> HttpOut {
+  on http POST "/api/articles"
+  use policy HttpStd, Unique409("DUPLICATE_SLUG", "Article slug already exists")
+  inv row.version >= 1
+  inv readMins >= 1
+  uid = Http.requireAuth()
+  body = Http.bind[CreateArticleReq]("body")
+  author = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "Author not found", [])
+  id = Id.uuid()
+  now = Clock.now()
+  slug = Str.slugify(body.title)
+  readMins = Str.readingTimeMinutes(body.body)
+  row = {id: id, slug: slug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, authorId: uid, authorUsername: author.username, favoritesCount: 0, version: 1, createdAt: now, updatedAt: now, readingTimeMinutes: readMins}
+  saved = Db.insert[Article]("articles", row)
+  emit Http.reply(201, saved, {Location: "/api/articles/" + slug})
+}
+
+artifact Article.List [Http, Db] -> HttpOut {
+  on http GET "/api/articles"
+  use policy HttpStd
+  q = Http.bind[ListArticlesQuery]("query")
+  pageOut = Db.queryPage[Article]("articles", {authorUsername: q.author, tagList: Db.containsOpt(q.tag), id: Db.favoritedByOpt(q.favorited)}, "created_at DESC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Article.Feed [Http, Db] -> HttpOut {
+  on http GET "/api/articles/feed"
+  use policy HttpStd
+  uid = Http.requireAuth()
+  q = Http.bind[FeedQuery]("query")
+  pageOut = Db.queryPage[Article]("articles", {authorId: Db.followedBy(uid)}, "created_at DESC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Article.Get [Http, Db] -> HttpOut {
+  on http GET "/api/articles/{slug}"
+  use policy HttpStd, ArtStd
+  slug = Http.bind[Slug]("path.slug")
+  art = Db.getBy[Article]("articles", "slug", slug)
+  emit Http.reply(200, art)
+}
+
+artifact Article.Update [Http, Db, Clock, Str] -> HttpOut {
+  on http PUT "/api/articles/{slug}"
+  use policy HttpStd, ArtStd, Unique409("DUPLICATE_SLUG", "Article slug already exists")
+  inv body.expectedVersion >= 1
+  inv readMins >= 1
+  inv !cur.locked
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  body = Http.bind[UpdateArticleReq]("body")
+  now = Clock.now()
+  tx = Db.txBegin()
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+  isAuthor = guard cur.authorId == uid else ForbiddenAuthor
+  notLocked = guard !cur.locked else ArticleLocked
+  nextSlug = Str.slugify(body.title)
+  readMins = Str.readingTimeMinutes(body.body)
+  nextLocked = match body.locked { | Some(v) -> v | None -> cur.locked }
+  upd = Db.updateOptimistic[Article](tx, "articles", cur.id, body.expectedVersion, {slug: nextSlug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, readingTimeMinutes: readMins, locked: nextLocked, updatedAt: now})
+  committed = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Transaction commit conflict", [])
+  emit Http.reply(200, upd)
+}
+
+artifact Article.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}"
+  use policy HttpStd, ArtStd
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  tx = Db.txBegin()
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+  isAuthor = guard cur.authorId == uid else ForbiddenAuthor
+  delComments = Db.deleteBy(tx, "comments", {articleId: cur.id})
+  delFavs = Db.deleteBy(tx, "favorites", {articleId: cur.id})
+  delArt = Db.deleteById(tx, "articles", cur.id)
+  committed = Db.txCommit(tx)
+  emit Http.empty(204)
+}
+
+artifact Article.Favorite [Http, Db] -> HttpOut {
+  on http POST "/api/articles/{slug}/favorite"
+  use policy HttpStd, ArtStd
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  tx = Db.txBegin()
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+  linked = Db.link(tx, "favorites", "userId", uid, "articleId", cur.id)
+  cnt = Db.count(tx, "favorites", {articleId: cur.id})
+  upd = Db.updateBy[Article](tx, "articles", cur.id, {favoritesCount: cnt})
+  committed = Db.txCommit(tx)
+  emit Http.reply(200, upd)
+}
+
+artifact Article.Unfavorite [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}/favorite"
+  use policy HttpStd, ArtStd
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  tx = Db.txBegin()
+  cur = Db.getBy[Article](tx, "articles", "slug", slug)
+  unlinked = Db.unlink(tx, "favorites", "userId", uid, "articleId", cur.id)
+  cnt = Db.count(tx, "favorites", {articleId: cur.id})
+  upd = Db.updateBy[Article](tx, "articles", cur.id, {favoritesCount: cnt})
+  committed = Db.txCommit(tx)
+  emit Http.reply(200, upd)
+}
+
+artifact Comment.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/articles/{slug}/comments"
+  use policy HttpStd, ArtStd, Unique409("DUPLICATE_COMMENT", "Duplicate comment")
+  inv !art.locked
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  body = Http.bind[CreateCommentReq]("body")
+  art = Db.getBy[Article]("articles", "slug", slug)
+  notLocked = guard !art.locked else ArticleLocked
+  author = Db.get[User]("users", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "User not found", [])
+  id = Id.uuid()
+  now = Clock.now()
+  saved = Db.insert[Comment]("comments", {id: id, articleId: art.id, authorId: uid, authorUsername: author.username, body: body.body, createdAt: now})
+  emit Http.reply(201, saved)
+}
+
+artifact Comment.List [Http, Db] -> HttpOut {
+  on http GET "/api/articles/{slug}/comments"
+  use policy HttpStd, ArtStd
+  slug = Http.bind[Slug]("path.slug")
+  art = Db.getBy[Article]("articles", "slug", slug)
+  items = Db.queryList[Comment]("comments", {articleId: art.id}, "created_at ASC, id ASC")
+  emit Http.reply(200, {comments: items})
+}
+
+artifact Comment.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/articles/{slug}/comments/{id}"
+  use policy HttpStd
+  uid = Http.requireAuth()
+  slug = Http.bind[Slug]("path.slug")
+  cid = Http.bind[uuid]("path.id")
+  art = Db.getBy[Article]("articles", "slug", slug)
+    | @ArtStd
+  cmt = Db.get[Comment]("comments", cid)
+    | @NotFound404("COMMENT_NOT_FOUND", "Comment not found")
+  belongs = guard cmt.articleId == art.id else CommentNotFound
+    | CommentNotFound -> Http.fail(404, "COMMENT_NOT_FOUND", "NOT_FOUND", "Comment does not belong to article", [])
+  isOwner = guard cmt.authorId == uid else ForbiddenComment
+    | ForbiddenComment -> Http.fail(403, "FORBIDDEN_COMMENT", "SECURITY", "Only the comment author can delete it", [])
+  del = Db.deleteById("comments", cid)
+    | @NotFound404("COMMENT_NOT_FOUND", "Comment not found")
+  emit Http.empty(204)
+}
+
+artifact Tag.List [Http, Db] -> HttpOut {
+  on http GET "/api/tags"
+  use policy HttpStd
+  tags = Db.distinctStrings("articles", "tagList")
+  emit Http.reply(200, {tags: tags})
+}
+
+artifact Article.Export [Http, Db, Fs, Clock, Codec, Hash] -> HttpOut {
+  on http POST "/api/articles/{slug}/export"
+  use policy HttpStd, ArtStd
+  ens res.bytesWritten >= 1
+  slug = Http.bind[Slug]("path.slug")
+  optBody = Http.bindOpt[ExportArticleReq]("body")
+  fmt = match optBody { | Some(r) -> match r.format { | Some(f) -> f | None -> JSON } | None -> JSON }
+  cur = Db.getBy[Article]("articles", "slug", slug)
+  exportedAt = Clock.now()
+  fileDoc = {...cur, exportedAt: exportedAt}
+  payload = match fmt { | JSON -> Codec.toJson(fileDoc) | MARKDOWN -> Codec.toMarkdown(fileDoc) }
+  fileName = match fmt { | JSON -> "article-" + cur.slug + ".json" | MARKDOWN -> "article-" + cur.slug + ".md" }
+  bytesWritten = Fs.writeAtomic(fileName, payload)
+  checksumSha256 = Hash.sha256Hex(payload)
+  res = {articleId: cur.id, slug: cur.slug, format: fmt, fileName: fileName, bytesWritten: bytesWritten, checksumSha256: checksumSha256, exportedAt: exportedAt}
+  emit Http.reply(200, res)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve *
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Fs = NioFs()
+  bind Auth = JwtAuth()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}
+
+topology TestPure {
+  target "jvm:21"
+  serve *
+  bind Http = MemHttp()
+  bind Db = MemDb()
+  bind Fs = MemFs()
+  bind Auth = PureAuth()
+  bind Clock = FixedClock("2026-11-27T08:00:00Z")
+  bind Id = SeqUuid(1)
+}

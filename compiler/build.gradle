@@ -1,0 +1,49 @@
+dependencies {
+    api project(':runtime-jvm')
+    implementation 'org.ow2.asm:asm:9.9'
+    implementation 'org.ow2.asm:asm-commons:9.9'
+    implementation 'org.ow2.asm:asm-tree:9.9'
+    implementation 'com.h2database:h2:2.5.252'
+}
+
+def runtimeManifestDir = layout.buildDirectory.dir('generated/rosetta-runtime-manifest')
+
+def generateRuntimeManifest = tasks.register('generateRuntimeManifest') {
+    dependsOn ':runtime-jvm:jar'
+    inputs.files(project(':runtime-jvm').configurations.runtimeClasspath)
+    inputs.file(project(':runtime-jvm').tasks.named('jar').flatMap { it.archiveFile })
+    outputs.dir(runtimeManifestDir)
+    doLast {
+        def outDir = runtimeManifestDir.get().file('META-INF/rosetta').asFile
+        outDir.mkdirs()
+        def lines = []
+        project(':runtime-jvm').configurations.runtimeClasspath.files.sort { it.name }.each { f ->
+            lines << f.absolutePath.replace('\\', '/')
+        }
+        def rtJar = project(':runtime-jvm').tasks.named('jar').get().archiveFile.get().asFile
+        lines << rtJar.absolutePath.replace('\\', '/')
+        new File(outDir, 'target-runtime-jars.txt').setText(lines.join('\n') + '\n', 'UTF-8')
+    }
+}
+
+sourceSets.main.resources.srcDir(runtimeManifestDir)
+
+tasks.named('processResources') {
+    dependsOn generateRuntimeManifest
+}
+
+tasks.register('rosettaCliJar', Jar) {
+    group = 'build'
+    description = 'Packages a standalone executable JAR for the Rosetta v0.1 Compiler & Replay CLI'
+    archiveFileName = 'rosetta-compiler.jar'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    manifest {
+        attributes('Main-Class': 'dev.rosetta.compiler.cli.RosettaCli')
+    }
+    from sourceSets.main.output
+    from project(':runtime-jvm').sourceSets.main.output
+    dependsOn configurations.runtimeClasspath
+    from {
+        configurations.runtimeClasspath.findAll { it.name.endsWith('.jar') && !it.name.startsWith('h2-') }.collect { zipTree(it) }
+    }
+}

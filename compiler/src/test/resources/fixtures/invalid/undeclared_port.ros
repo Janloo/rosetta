@@ -1,0 +1,25 @@
+module invalid_undeclared_port
+
+@table("reports")
+schema Report {
+  @pk id: uuid,
+  content: str(1..500)
+}
+
+schema ExportRes {
+  bytesWritten: int(>=0)
+}
+
+artifact Report.Export [Http, Db] -> HttpOut {
+  on http POST "/reports/{id}/export"
+  id = Http.bind[uuid]("path.id")
+    | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", msg)
+    | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", errors)
+  rep = Db.get[Report]("reports", id)
+    | NotFound -> Http.fail(404, "REPORT_NOT_FOUND", "Report not found")
+    | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", msg)
+  written = Fs.writeAtomic("report.txt", rep.content)
+    | FsIo(errno, msg) -> Http.fail(503, "EXPORT_IO_FAILURE", msg)
+  res = {bytesWritten: written}
+  emit Http.reply(200, res)
+}

@@ -1,0 +1,7 @@
+{"op":"upsert_schema","schema":"ExportFormat","type":"enum[JSON, MARKDOWN]"}
+{"op":"add_schema_field","schema":"ExportArticleRes","field":"checksumSha256","type":"str(64..64, ~\"^[0-9a-f]{64}$\")"}
+{"op":"update_artifact_caps","artifact":"Article.Export","add":["Hash"],"remove":[]}
+{"op":"replace_node","artifact":"Article.Export","node":"payload","expr":"match fmt { | JSON -> Codec.toJson(fileDoc) | MARKDOWN -> Codec.toMarkdown(fileDoc) }"}
+{"op":"replace_node","artifact":"Article.Export","node":"fileName","expr":"match fmt { | JSON -> \"article-\" + cur.slug + \".json\" | MARKDOWN -> \"article-\" + cur.slug + \".md\" }"}
+{"op":"add_node","artifact":"Article.Export","after":"bytesWritten","node":"checksumSha256","expr":"Hash.sha256Hex(payload)"}
+{"op":"replace_node","artifact":"Article.Export","node":"res","expr":"{articleId: cur.id, slug: cur.slug, format: fmt, fileName: fileName, bytesWritten: bytesWritten, checksumSha256: checksumSha256, exportedAt: exportedAt}"}

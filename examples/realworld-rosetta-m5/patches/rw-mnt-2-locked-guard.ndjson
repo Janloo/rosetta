@@ -1,0 +1,6 @@
+{"op":"add_schema_field","schema":"Article","field":"locked","type":"bool","default":"false"}
+{"op":"upsert_schema","schema":"UpdateArticleReq","type":"extend[pick[Article, title, description, body, tagList], {expectedVersion: int(>=1), locked: opt[bool]}]"}
+{"op":"set_guard","artifact":"Article.Update","after":"isAuthor","node":"notLocked","condition":"!cur.locked","elseError":"ArticleLocked","handler":"Http.fail(409, \"ARTICLE_LOCKED\", \"INVARIANT\", \"Article is locked\", [])"}
+{"op":"add_node","artifact":"Article.Update","after":"readMins","node":"nextLocked","expr":"match body.locked { | Some(v) -> v | None -> cur.locked }"}
+{"op":"replace_node","artifact":"Article.Update","node":"upd","expr":"Db.updateOptimistic[Article](tx, \"articles\", cur.id, body.expectedVersion, {slug: nextSlug, title: body.title, description: body.description, body: body.body, tagList: body.tagList, readingTimeMinutes: readMins, locked: nextLocked, updatedAt: now})"}
+{"op":"set_guard","artifact":"Comment.Create","after":"art","node":"notLocked","condition":"!art.locked","elseError":"ArticleLocked","handler":"Http.fail(409, \"ARTICLE_LOCKED\", \"INVARIANT\", \"Article is locked\", [])"}

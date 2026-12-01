@@ -1,0 +1,6 @@
+module = "bench_01_rosetta"
+version = "0.2.0"
+entry = "src/bench01.ros"
+target = "jvm:21"
+output = "build/bench-01-rosetta-m4.jar"
+schema = "schema.sql"
