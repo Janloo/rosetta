@@ -270,6 +270,11 @@ public final class AsmClassfileBackend implements ClassfileBackend {
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, SCHEMA_BUILDER_INT, "linear",
                     "(Z)L" + SCHEMA_BUILDER_INT + ";", false);
         }
+        if (rec.open()) {
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, SCHEMA_BUILDER_INT, "additionalPropertiesAllowed",
+                    "(Z)L" + SCHEMA_BUILDER_INT + ";", false);
+        }
         for (FieldSpec fs : rec.fields()) {
             emitFieldDescriptorBuild(mv, fs);
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, SCHEMA_BUILDER_INT, "field",
@@ -384,6 +389,11 @@ public final class AsmClassfileBackend implements ClassfileBackend {
             mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, FIELD_BUILDER_INT, "uniqueConstraint",
                     "(Ljava/lang/String;)L" + FIELD_BUILDER_INT + ";", false);
         }
+        if (fs.internal()) {
+            mv.visitInsn(Opcodes.ICONST_1);
+            mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, FIELD_BUILDER_INT, "internal",
+                    "(Z)L" + FIELD_BUILDER_INT + ";", false);
+        }
         mv.visitMethodInsn(Opcodes.INVOKEVIRTUAL, FIELD_BUILDER_INT, "build", "()" + FIELD_DESC, false);
     }
 
@@ -396,6 +406,7 @@ public final class AsmClassfileBackend implements ClassfileBackend {
                 case BOOL -> "BOOL";
                 case UUID -> "UUID";
                 case TIME -> "TIME";
+                case DATE -> "DATE";
                 case BYTES -> "BYTES";
             };
             case HirType.EnumType ignored -> "ENUM";
@@ -801,6 +812,13 @@ public final class AsmClassfileBackend implements ClassfileBackend {
                             "(" + EV_DESC + "Ljava/lang/Object;Ljava/lang/String;" + SCHEMA_DESC + "Z)" + OUTCOME_DESC, false);
                     yield true;
                 }
+                case "parseBody" -> {
+                    mv.visitVarInsn(Opcodes.ALOAD, 1);
+                    mv.visitVarInsn(Opcodes.ALOAD, 3);
+                    mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.rtInternal, "httpParseBody",
+                            "(" + EV_DESC + "Ljava/lang/Object;)" + OUTCOME_DESC, false);
+                    yield true;
+                }
                 case "reply" -> {
                     mv.visitVarInsn(Opcodes.ALOAD, 1);
                     emitExpr(mv, args.get(0), ctx);
@@ -1037,6 +1055,43 @@ public final class AsmClassfileBackend implements ClassfileBackend {
                         String rtOp = "exists".equals(ev.opName()) ? "dbExists" : "dbCount";
                         mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.rtInternal, rtOp,
                                 "(" + EV_DESC + "Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)" + OUTCOME_DESC, false);
+                        yield true;
+                    }
+                    case "sumInt", "sumDec" -> {
+                        mv.visitVarInsn(Opcodes.ALOAD, 1);
+                        if (args.size() == 4) {
+                            emitExpr(mv, args.get(0), ctx);
+                            emitExpr(mv, args.get(1), ctx);
+                            emitExpr(mv, args.get(2), ctx);
+                            emitExpr(mv, args.get(3), ctx);
+                        } else {
+                            mv.visitInsn(Opcodes.ACONST_NULL);
+                            emitExpr(mv, args.get(0), ctx);
+                            emitExpr(mv, args.get(1), ctx);
+                            emitExpr(mv, args.get(2), ctx);
+                        }
+                        String rtOp = "sumInt".equals(ev.opName()) ? "dbSumInt" : "dbSumDec";
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.rtInternal, rtOp,
+                                "(" + EV_DESC + "Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;)" + OUTCOME_DESC, false);
+                        yield true;
+                    }
+                    case "upsert" -> {
+                        mv.visitVarInsn(Opcodes.ALOAD, 1);
+                        if (args.size() == 4) {
+                            emitExpr(mv, args.get(0), ctx);
+                            emitExpr(mv, args.get(1), ctx);
+                            emitExpr(mv, args.get(2), ctx);
+                            emitExpr(mv, args.get(3), ctx);
+                        } else {
+                            mv.visitInsn(Opcodes.ACONST_NULL);
+                            emitExpr(mv, args.get(0), ctx);
+                            emitExpr(mv, args.get(1), ctx);
+                            emitExpr(mv, args.get(2), ctx);
+                        }
+                        emitSchemaLookup(mv, ev.typeArg(), ctx);
+                        pushBool(mv, checkWired);
+                        mv.visitMethodInsn(Opcodes.INVOKESTATIC, ctx.rtInternal, "dbUpsert",
+                                "(" + EV_DESC + "Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;" + SCHEMA_DESC + "Z)" + OUTCOME_DESC, false);
                         yield true;
                     }
                     case "distinctStrings" -> {

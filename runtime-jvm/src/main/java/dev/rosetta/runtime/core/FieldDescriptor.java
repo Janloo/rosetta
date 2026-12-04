@@ -27,13 +27,39 @@ public record FieldDescriptor(
         boolean primaryKey,
         String uniqueConstraint,
         SchemaDescriptor nestedSchema,
-        FieldDescriptor elementDescriptor
+        FieldDescriptor elementDescriptor,
+        boolean internal
 ) {
     public FieldDescriptor {
         Objects.requireNonNull(name, "name must not be null");
         Objects.requireNonNull(kind, "kind must not be null");
         enumValues = enumValues == null ? List.of() : List.copyOf(enumValues);
         sensitivity = sensitivity == null ? Sensitivity.NONE : sensitivity;
+    }
+
+    public FieldDescriptor(
+            String name,
+            FieldKind kind,
+            boolean required,
+            Object defaultValue,
+            Integer minLen,
+            Integer maxLen,
+            Pattern pattern,
+            BigDecimal minDec,
+            BigDecimal exclusiveMinDec,
+            BigDecimal maxDec,
+            Long minInt,
+            Long maxInt,
+            List<String> enumValues,
+            Sensitivity sensitivity,
+            boolean primaryKey,
+            String uniqueConstraint,
+            SchemaDescriptor nestedSchema,
+            FieldDescriptor elementDescriptor
+    ) {
+        this(name, kind, required, defaultValue, minLen, maxLen, pattern,
+                minDec, exclusiveMinDec, maxDec, minInt, maxInt, enumValues,
+                sensitivity, primaryKey, uniqueConstraint, nestedSchema, elementDescriptor, false);
     }
 
     public static Builder builder(String name, FieldKind kind) {
@@ -71,6 +97,10 @@ public record FieldDescriptor(
 
     public static FieldDescriptor time(String name, boolean required) {
         return builder(name, FieldKind.TIME).required(required).build();
+    }
+
+    public static FieldDescriptor date(String name, boolean required) {
+        return builder(name, FieldKind.DATE).required(required).build();
     }
 
     public static FieldDescriptor bool(String name, boolean required) {
@@ -125,6 +155,7 @@ public record FieldDescriptor(
         private String uniqueConstraint;
         private SchemaDescriptor nestedSchema;
         private FieldDescriptor elementDescriptor;
+        private boolean internal;
 
         private Builder(String name, FieldKind kind) {
             this.name = Objects.requireNonNull(name, "name");
@@ -219,6 +250,11 @@ public record FieldDescriptor(
             return this;
         }
 
+        public Builder internal(boolean internal) {
+            this.internal = internal;
+            return this;
+        }
+
         public FieldDescriptor build() {
             return new FieldDescriptor(
                     name,
@@ -238,7 +274,8 @@ public record FieldDescriptor(
                     primaryKey,
                     uniqueConstraint,
                     nestedSchema,
-                    elementDescriptor
+                    elementDescriptor,
+                    internal
             );
         }
     }

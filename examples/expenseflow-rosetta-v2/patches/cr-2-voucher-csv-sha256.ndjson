@@ -1,0 +1,14 @@
+{"op":"upsert_schema","schema":"VoucherFormat","before":"Email","type":"enum[JSON, CSV]"}
+{"op":"add_schema_field","schema":"ExpenseClaim","field":"voucherIssued","type":"bool","default":"false"}
+{"op":"upsert_schema","schema":"IssueVoucherReq","after":"DecideClaimReq","fields":[{"name":"format","type":"opt[VoucherFormat]"}]}
+{"op":"update_artifact_caps","artifact":"Claim.Voucher","add":["Hash"]}
+{"op":"add_oracle","artifact":"Claim.Voucher","kind":"inv","expr":"!cur.voucherIssued"}
+{"op":"add_node","artifact":"Claim.Voucher","node":"optBody","after":"id","expr":"Http.bindOpt[IssueVoucherReq](\"body\")"}
+{"op":"add_node","artifact":"Claim.Voucher","node":"fmt","after":"optBody","expr":"match optBody { | Some(r) -> match r.format { | Some(f) -> f | None -> JSON } | None -> JSON }"}
+{"op":"set_guard","artifact":"Claim.Voucher","node":"notIssued","after":"appOk","condition":"!cur.voucherIssued","elseError":"VoucherIssued","handler":"Http.fail(409, \"VOUCHER_ALREADY_ISSUED\", \"INVARIANT\", \"Voucher already issued\", [])"}
+{"op":"add_node","artifact":"Claim.Voucher","node":"doc","after":"now","expr":"{...cur, voucherIssued: true}"}
+{"op":"replace_node","artifact":"Claim.Voucher","node":"fileName","expr":"match fmt { | JSON -> \"voucher-\" + cur.id + \".json\" | CSV -> \"voucher-\" + cur.id + \".csv\" }"}
+{"op":"replace_node","artifact":"Claim.Voucher","node":"payload","expr":"match fmt { | JSON -> Codec.toJson(doc) | CSV -> Codec.toCsv(doc, [\"id\", \"claimantId\", \"costCenterId\", \"costCenterCode\", \"title\", \"category\", \"amountCents\", \"reimbursableCents\", \"status\", \"approverId\", \"decisionNote\", \"version\", \"voucherIssued\"]) }"}
+{"op":"add_node","artifact":"Claim.Voucher","node":"sha","after":"bytes","expr":"Hash.sha256Hex(payload)"}
+{"op":"add_node","artifact":"Claim.Voucher","node":"marked","after":"sha","expr":"Db.updateBy[ExpenseClaim](\"expense_claims\", cur.id, {voucherIssued: true, updatedAt: now})"}
+{"op":"replace_emit","artifact":"Claim.Voucher","expr":"Http.reply(200, {claimId: cur.id, format: fmt, fileName: fileName, bytesWritten: bytes, checksumSha256: sha, generatedAt: now})"}

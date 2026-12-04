@@ -42,9 +42,10 @@ __pycache__/
 *.exe
 *.wasm
 
-# Benchmarks, Capsules & Temp Outputs
+# Benchmarks, Capsules, External Feedback & Temp Outputs
 bench-out/
 capsules-tmp/
+feedback/
 *.log
 *.tmp
 .env

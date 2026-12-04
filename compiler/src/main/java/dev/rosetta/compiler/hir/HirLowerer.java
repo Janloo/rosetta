@@ -202,6 +202,7 @@ public final class HirLowerer {
         }
         String tableName = findAnnotationArg(decl.annotations(), "table");
         boolean linear = hasAnnotation(decl.annotations(), "linear");
+        boolean open = hasAnnotation(decl.annotations(), "open");
 
         HirType result;
         if (decl.aliasForm()) {
@@ -213,6 +214,7 @@ public final class HirLowerer {
                         name,
                         tableName != null ? tableName : rec.tableName(),
                         linear || rec.linear(),
+                        open || rec.open(),
                         rec.fields()
                 );
                 default -> base;
@@ -228,7 +230,7 @@ public final class HirLowerer {
                 }
                 fields.add(lowerField(f, name + "." + f.name(), Set.of()));
             }
-            result = new HirType.RecordType(name, tableName, linear, fields);
+            result = new HirType.RecordType(name, tableName, linear, open, fields);
         }
 
         resolvingSchemas.remove(name);
@@ -339,12 +341,13 @@ public final class HirLowerer {
         HirType resolvedType = resolveTypeSpec(f.type(), ctx, typeVars);
         Sensitivity sens = extractSensitivity(f.annotations());
         boolean pk = hasAnnotation(f.annotations(), "pk");
+        boolean internal = hasAnnotation(f.annotations(), "internal");
         String uq = findAnnotationArg(f.annotations(), "unique");
         if (uq == null && hasAnnotation(f.annotations(), "unique")) {
             uq = "uq_" + f.name();
         }
         Object defVal = f.defaultValue() == null ? null : evalLiteral(f.defaultValue());
-        return new FieldSpec(f.name(), resolvedType, defVal, sens, pk, uq);
+        return new FieldSpec(f.name(), resolvedType, defVal, sens, pk, uq, internal);
     }
 
     private VariantSpec lowerVariant(VariantDeclAst v, String ctx, Set<String> typeVars) {
@@ -371,6 +374,7 @@ public final class HirLowerer {
             case "bool" -> PrimKind.BOOL;
             case "uuid" -> PrimKind.UUID;
             case "time" -> PrimKind.TIME;
+            case "date" -> PrimKind.DATE;
             case "bytes" -> PrimKind.BYTES;
             case "unit" -> PrimKind.UNIT;
             default -> throw new RosettaCompileException(
@@ -700,7 +704,7 @@ public final class HirLowerer {
         return null;
     }
 
-    private static Map<String, PortSpec> createBuiltinPorts() {
+    public static Map<String, PortSpec> createBuiltinPorts() {
         Map<String, PortSpec> map = new LinkedHashMap<>();
         HirType tvarT = new HirType.TypeVar("T");
 
@@ -715,6 +719,9 @@ public final class HirLowerer {
         httpOps.put("bindOpt", List.of(new PortOpSpec(
                 "bindOpt", List.of("T"), List.of(field("source", HirType.STR)),
                 new HirType.OptType(tvarT), List.of(badReq, invalid), List.of())));
+        httpOps.put("parseBody", List.of(new PortOpSpec(
+                "parseBody", List.of(), List.of(),
+                HirType.UNIT, List.of(badReq), List.of())));
         httpOps.put("requireAuth", List.of(new PortOpSpec(
                 "requireAuth", List.of(), List.of(), HirType.UUID, List.of(unauth), List.of())));
         httpOps.put("optionalAuth", List.of(new PortOpSpec(
@@ -780,6 +787,30 @@ public final class HirLowerer {
                 new PortOpSpec("insert", List.of("T"),
                         List.of(field("tx", HirType.SpecialType.TX), field("table", HirType.STR), field("row", tvarT)),
                         tvarT, List.of(uqErr, dbIoErr), List.of(ckErr))
+        ));
+        dbOps.put("upsert", List.of(
+                new PortOpSpec("upsert", List.of("T"),
+                        List.of(field("table", HirType.STR), field("conflictCol", HirType.STR), field("row", tvarT)),
+                        tvarT, List.of(dbIoErr), List.of(ckErr)),
+                new PortOpSpec("upsert", List.of("T"),
+                        List.of(field("tx", HirType.SpecialType.TX), field("table", HirType.STR), field("conflictCol", HirType.STR), field("row", tvarT)),
+                        tvarT, List.of(dbIoErr), List.of(ckErr))
+        ));
+        dbOps.put("sumInt", List.of(
+                new PortOpSpec("sumInt", List.of(),
+                        List.of(field("table", HirType.STR), field("column", HirType.STR), field("filter", HirType.ANY)),
+                        HirType.INT, List.of(dbIoErr), List.of()),
+                new PortOpSpec("sumInt", List.of(),
+                        List.of(field("tx", HirType.SpecialType.TX), field("table", HirType.STR), field("column", HirType.STR), field("filter", HirType.ANY)),
+                        HirType.INT, List.of(dbIoErr), List.of())
+        ));
+        dbOps.put("sumDec", List.of(
+                new PortOpSpec("sumDec", List.of(),
+                        List.of(field("table", HirType.STR), field("column", HirType.STR), field("filter", HirType.ANY)),
+                        HirType.DEC, List.of(dbIoErr), List.of()),
+                new PortOpSpec("sumDec", List.of(),
+                        List.of(field("tx", HirType.SpecialType.TX), field("table", HirType.STR), field("column", HirType.STR), field("filter", HirType.ANY)),
+                        HirType.DEC, List.of(dbIoErr), List.of())
         ));
         dbOps.put("get", List.of(
                 new PortOpSpec("get", List.of("T"),

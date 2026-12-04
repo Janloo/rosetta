@@ -1,0 +1,2 @@
+ALTER TABLE expense_claims
+    ADD COLUMN voucher_issued BOOLEAN NOT NULL DEFAULT FALSE;

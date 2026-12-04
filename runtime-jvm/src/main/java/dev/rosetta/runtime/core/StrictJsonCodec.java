@@ -14,8 +14,10 @@ import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -37,6 +39,9 @@ public final class StrictJsonCodec {
 
     private static final Pattern STRICT_UUID_PATTERN = Pattern.compile(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
+    );
+    private static final Pattern STRICT_DATE_PATTERN = Pattern.compile(
+            "^[1-9][0-9]{3}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$"
     );
 
     private static final ObjectMapper MAPPER = createConfiguredMapper();
@@ -71,6 +76,17 @@ public final class StrictJsonCodec {
             }
         };
         module.addSerializer(Opt.class, optSerializer);
+        module.addSerializer(RosettaRecord.class, new JsonSerializer<>() {
+            @Override
+            public void serialize(RosettaRecord value, JsonGenerator gen, SerializerProvider serializers) throws IOException {
+                gen.writeStartObject();
+                for (Map.Entry<String, Object> entry : value.publicView().entrySet()) {
+                    gen.writeFieldName(entry.getKey());
+                    serializers.defaultSerializeValue(entry.getValue(), gen);
+                }
+                gen.writeEndObject();
+            }
+        });
         mapper.registerModule(module);
         return mapper;
     }
@@ -88,6 +104,37 @@ public final class StrictJsonCodec {
         } catch (IllegalArgumentException ex) {
             return Outcome.err("InvalidUuid", Map.of("msg", "Invalid UUID format"));
         }
+    }
+
+    public static Outcome<String> parseStrictDate(String raw) {
+        if (raw == null || !STRICT_DATE_PATTERN.matcher(raw).matches()) {
+            return Outcome.err("InvalidDate", Map.of("msg", "Invalid ISO-8601 date (YYYY-MM-DD)"));
+        }
+        try {
+            LocalDate parsed = LocalDate.parse(raw, DateTimeFormatter.ISO_LOCAL_DATE);
+            if (!parsed.format(DateTimeFormatter.ISO_LOCAL_DATE).equals(raw)) {
+                return Outcome.err("InvalidDate", Map.of("msg", "Impossible calendar date"));
+            }
+            return Outcome.ok(raw);
+        } catch (DateTimeParseException ex) {
+            return Outcome.err("InvalidDate", Map.of("msg", "Invalid calendar date"));
+        }
+    }
+
+    public static Outcome<Unit> parseRawJsonObject(String rawJson) {
+        if (rawJson == null || rawJson.isBlank()) {
+            return malformedBodyUnit("Request body is empty");
+        }
+        JsonNode root;
+        try {
+            root = MAPPER.readTree(rawJson);
+        } catch (IOException ex) {
+            return malformedBodyUnit("Malformed JSON payload");
+        }
+        if (root == null || !root.isObject()) {
+            return malformedBodyUnit("Expected JSON object payload");
+        }
+        return Outcome.ok(Unit.INSTANCE);
     }
 
     public static Outcome<Map<String, Object>> decodeRequiredBody(byte[] rawBytes, SchemaDescriptor schema) {
@@ -167,7 +214,7 @@ public final class StrictJsonCodec {
             while (fieldNames.hasNext()) {
                 String key = fieldNames.next();
                 if (!schema.fieldsByName().containsKey(key)) {
-                    violations.add(new FieldViolation(qualify(pathPrefix, key), "Unknown field"));
+                    violations.add(new FieldViolation(qualify(pathPrefix, key), "UNKNOWN_FIELD", "Unknown field"));
                 }
             }
         }
@@ -184,7 +231,7 @@ public final class StrictJsonCodec {
                 } else if (fd.kind() == FieldKind.OPT) {
                     result.put(fd.name(), Opt.none());
                 } else if (fd.required()) {
-                    violations.add(new FieldViolation(fieldPath, "Field is required"));
+                    violations.add(new FieldViolation(fieldPath, "REQUIRED", "Field is required"));
                 }
                 continue;
             }
@@ -193,7 +240,7 @@ public final class StrictJsonCodec {
                 if (fd.kind() == FieldKind.OPT) {
                     result.put(fd.name(), fd.defaultValue() != null ? Opt.some(fd.defaultValue()) : Opt.none());
                 } else {
-                    violations.add(new FieldViolation(fieldPath, "Field must not be null"));
+                    violations.add(new FieldViolation(fieldPath, "REQUIRED", "Field must not be null"));
                 }
                 continue;
             }
@@ -225,50 +272,62 @@ public final class StrictJsonCodec {
             case DEC -> validateDecimal(node, fd, fieldPath, violations);
             case BOOL -> {
                 if (!node.isBoolean()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected boolean value"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected boolean value"));
                     yield null;
                 }
                 yield node.booleanValue();
             }
             case UUID -> {
                 if (!node.isTextual()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected UUID string"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected UUID string"));
                     yield null;
                 }
                 Outcome<UUID> parsed = parseStrictUuid(node.textValue());
                 if (parsed instanceof Outcome.Ok<UUID> ok) {
                     yield ok.value();
                 }
-                violations.add(new FieldViolation(fieldPath, "Invalid UUID format"));
+                violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Invalid UUID format"));
                 yield null;
             }
             case TIME -> {
                 if (!node.isTextual()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected ISO-8601 timestamp string"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected ISO-8601 timestamp string"));
                     yield null;
                 }
                 try {
                     yield Instant.parse(node.textValue());
                 } catch (DateTimeParseException ex) {
-                    violations.add(new FieldViolation(fieldPath, "Invalid ISO-8601 timestamp"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Invalid ISO-8601 timestamp"));
                     yield null;
                 }
             }
+            case DATE -> {
+                if (!node.isTextual()) {
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected ISO-8601 date string"));
+                    yield null;
+                }
+                Outcome<String> parsed = parseStrictDate(node.textValue());
+                if (parsed instanceof Outcome.Ok<String> ok) {
+                    yield ok.value();
+                }
+                violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Invalid calendar date (YYYY-MM-DD)"));
+                yield null;
+            }
             case BYTES -> {
                 if (!node.isTextual()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected base64 string"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected base64 string"));
                     yield null;
                 }
                 try {
                     yield Base64.getDecoder().decode(node.textValue());
                 } catch (IllegalArgumentException ex) {
-                    violations.add(new FieldViolation(fieldPath, "Invalid base64 payload"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Invalid base64 payload"));
                     yield null;
                 }
             }
             case LIST -> {
                 if (!node.isArray()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected array"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected array"));
                     yield null;
                 }
                 FieldDescriptor elemDesc = Objects.requireNonNull(fd.elementDescriptor(), "LIST requires elementDescriptor");
@@ -280,7 +339,7 @@ public final class StrictJsonCodec {
                         if (elemDesc.kind() == FieldKind.OPT) {
                             items.add(Opt.none());
                         } else {
-                            violations.add(new FieldViolation(elemPath, "Array element must not be null"));
+                            violations.add(new FieldViolation(elemPath, "REQUIRED", "Array element must not be null"));
                         }
                     } else {
                         Object v = validateFieldValue(elem, elemDesc, elemPath, violations);
@@ -294,7 +353,7 @@ public final class StrictJsonCodec {
             }
             case RECORD -> {
                 if (!node.isObject()) {
-                    violations.add(new FieldViolation(fieldPath, "Expected nested object"));
+                    violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected nested object"));
                     yield null;
                 }
                 SchemaDescriptor nested = Objects.requireNonNull(fd.nestedSchema(), "RECORD requires nestedSchema");
@@ -310,24 +369,24 @@ public final class StrictJsonCodec {
             List<FieldViolation> violations
     ) {
         if (!node.isTextual()) {
-            violations.add(new FieldViolation(fieldPath, "Expected string value"));
+            violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected string value"));
             return null;
         }
         String val = node.textValue();
-        boolean ok = true;
-        if (fd.minLen() != null && val.length() < fd.minLen()) {
-            violations.add(new FieldViolation(fieldPath, "Length must be >= " + fd.minLen()));
-            ok = false;
+        int cpLen = val.codePointCount(0, val.length());
+        if (fd.minLen() != null && cpLen < fd.minLen()) {
+            violations.add(new FieldViolation(fieldPath, "TOO_SHORT", "Length must be >= " + fd.minLen()));
+            return null;
         }
-        if (fd.maxLen() != null && val.length() > fd.maxLen()) {
-            violations.add(new FieldViolation(fieldPath, "Length must be <= " + fd.maxLen()));
-            ok = false;
+        if (fd.maxLen() != null && cpLen > fd.maxLen()) {
+            violations.add(new FieldViolation(fieldPath, "TOO_LONG", "Length must be <= " + fd.maxLen()));
+            return null;
         }
         if (fd.pattern() != null && !fd.pattern().matcher(val).matches()) {
-            violations.add(new FieldViolation(fieldPath, "Value does not match required format"));
-            ok = false;
+            violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Value does not match required format"));
+            return null;
         }
-        return ok ? val : null;
+        return val;
     }
 
     private static String validateEnum(
@@ -337,12 +396,12 @@ public final class StrictJsonCodec {
             List<FieldViolation> violations
     ) {
         if (!node.isTextual()) {
-            violations.add(new FieldViolation(fieldPath, "Expected enum string value"));
+            violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected enum string value"));
             return null;
         }
         String val = node.textValue();
         if (!fd.enumValues().contains(val)) {
-            violations.add(new FieldViolation(fieldPath, "Unsupported enum value; allowed: " + fd.enumValues()));
+            violations.add(new FieldViolation(fieldPath, "INVALID_FORMAT", "Unsupported enum value; allowed: " + fd.enumValues()));
             return null;
         }
         return val;
@@ -354,21 +413,25 @@ public final class StrictJsonCodec {
             String fieldPath,
             List<FieldViolation> violations
     ) {
-        if (!node.isIntegralNumber() || !node.canConvertToInt()) {
-            violations.add(new FieldViolation(fieldPath, "Expected exact 32-bit integer"));
+        if (!node.isIntegralNumber()) {
+            violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected exact integer"));
             return null;
         }
-        int val = node.intValue();
-        boolean ok = true;
-        if (fd.minInt() != null && val < fd.minInt()) {
-            violations.add(new FieldViolation(fieldPath, "Must be >= " + fd.minInt()));
-            ok = false;
+        BigInteger big = node.bigIntegerValue();
+        if (fd.minInt() != null && big.compareTo(BigInteger.valueOf(fd.minInt())) < 0) {
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Must be >= " + fd.minInt()));
+            return null;
         }
-        if (fd.maxInt() != null && val > fd.maxInt()) {
-            violations.add(new FieldViolation(fieldPath, "Must be <= " + fd.maxInt()));
-            ok = false;
+        if (fd.maxInt() != null && big.compareTo(BigInteger.valueOf(fd.maxInt())) > 0) {
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Must be <= " + fd.maxInt()));
+            return null;
         }
-        return ok ? val : null;
+        if (big.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) < 0
+                || big.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Integer out of 32-bit range"));
+            return null;
+        }
+        return big.intValue();
     }
 
     private static BigDecimal validateDecimal(
@@ -378,24 +441,23 @@ public final class StrictJsonCodec {
             List<FieldViolation> violations
     ) {
         if (!node.isNumber()) {
-            violations.add(new FieldViolation(fieldPath, "Expected decimal number"));
+            violations.add(new FieldViolation(fieldPath, "INVALID_TYPE", "Expected decimal number"));
             return null;
         }
         BigDecimal val = node.decimalValue();
-        boolean ok = true;
         if (fd.minDec() != null && val.compareTo(fd.minDec()) < 0) {
-            violations.add(new FieldViolation(fieldPath, "Must be >= " + fd.minDec().toPlainString()));
-            ok = false;
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Must be >= " + fd.minDec().toPlainString()));
+            return null;
         }
         if (fd.exclusiveMinDec() != null && val.compareTo(fd.exclusiveMinDec()) <= 0) {
-            violations.add(new FieldViolation(fieldPath, "Must be > " + fd.exclusiveMinDec().toPlainString()));
-            ok = false;
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Must be > " + fd.exclusiveMinDec().toPlainString()));
+            return null;
         }
         if (fd.maxDec() != null && val.compareTo(fd.maxDec()) > 0) {
-            violations.add(new FieldViolation(fieldPath, "Must be <= " + fd.maxDec().toPlainString()));
-            ok = false;
+            violations.add(new FieldViolation(fieldPath, "OUT_OF_RANGE", "Must be <= " + fd.maxDec().toPlainString()));
+            return null;
         }
-        return ok ? val : null;
+        return val;
     }
 
     private static String qualify(String prefix, String field) {
@@ -403,6 +465,10 @@ public final class StrictJsonCodec {
     }
 
     private static Outcome<Map<String, Object>> malformedBody(String reason) {
+        return Outcome.err("MalformedBody", Map.of("msg", reason), Map.of("port", "Http", "reason", reason));
+    }
+
+    private static Outcome<Unit> malformedBodyUnit(String reason) {
         return Outcome.err("MalformedBody", Map.of("msg", reason), Map.of("port", "Http", "reason", reason));
     }
 

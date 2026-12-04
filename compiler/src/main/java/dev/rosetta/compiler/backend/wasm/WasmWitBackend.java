@@ -145,7 +145,7 @@ public final class WasmWitBackend {
     private static String toWitType(HirType type) {
         return switch (type) {
             case HirType.PrimType p -> switch (p.kind()) {
-                case STR, UUID, TIME, ANY, UNIT -> "string";
+                case STR, UUID, TIME, DATE, ANY, UNIT -> "string";
                 case INT -> "s64";
                 case DEC -> "f64";
                 case BOOL -> "bool";

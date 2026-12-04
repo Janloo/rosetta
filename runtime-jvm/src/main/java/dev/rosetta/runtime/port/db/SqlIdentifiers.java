@@ -29,6 +29,14 @@ public final class SqlIdentifiers {
         return identifier;
     }
 
+    public static String quote(String identifier, String kind) {
+        return "\"" + requireValidIdentifier(identifier, kind) + "\"";
+    }
+
+    public static String quote(String identifier) {
+        return quote(identifier, "identifier");
+    }
+
     public static List<OrderSpec> parseOrderBy(String orderByClause) {
         if (orderByClause == null || orderByClause.isBlank()) {
             return List.of(new OrderSpec("id", true));
@@ -57,7 +65,7 @@ public final class SqlIdentifiers {
                 sb.append(", ");
             }
             OrderSpec spec = specs.get(i);
-            sb.append(spec.column()).append(spec.ascending() ? " ASC" : " DESC");
+            sb.append('"').append(spec.column()).append('"').append(spec.ascending() ? " ASC" : " DESC");
         }
         return sb.toString();
     }

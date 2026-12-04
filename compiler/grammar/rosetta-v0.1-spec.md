@@ -1,6 +1,13 @@
 # Rosetta v0.1 — Canonical Language, IR & Causal Runtime Specification
 
-> **Status**: `Frozen for Milestone M2` (`2026-11-25`)
+> [!WARNING]
+> **SUPERSEDED (Historical M2 Archive)**: This document describes early `v0.1` syntax and has been superseded by **Rosetta v0.3**.
+> For current authoritative syntax, built-in ports, and agent guidelines, use:
+> - Primer & Skill: [`skills/rosetta/SKILL.md`](../../skills/rosetta/SKILL.md)
+> - Grammar (GBNF): [`rosetta-v0.3.gbnf`](../src/main/resources/grammar/rosetta-v0.3.gbnf)
+> - Live built-in port catalog: `java -jar compiler/build/libs/rosetta-compiler.jar ports --json`
+
+> **Status**: `Historical Archive (Frozen for Milestone M2)` (`2026-11-25`)
 > **Grammar**: [`rosetta-v0.1.gbnf`](rosetta-v0.1.gbnf)
 > **Diagnostic Schema**: [`rosetta-diagnostic-envelope.schema.json`](rosetta-diagnostic-envelope.schema.json)
 

@@ -353,6 +353,27 @@ public final class TracingPorts {
         }
 
         @Override
+        public Outcome<Integer> sumInt(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+            Outcome<Integer> out = delegate.sumInt(txOrNull, table, column, eqFilters);
+            return trace.recordPortCall(
+                    trace.currentNodeId(), "Db", "sumInt", List.of(table, column, eqFilters == null ? Map.of() : eqFilters), out);
+        }
+
+        @Override
+        public Outcome<java.math.BigDecimal> sumDec(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+            Outcome<java.math.BigDecimal> out = delegate.sumDec(txOrNull, table, column, eqFilters);
+            return trace.recordPortCall(
+                    trace.currentNodeId(), "Db", "sumDec", List.of(table, column, eqFilters == null ? Map.of() : eqFilters), out);
+        }
+
+        @Override
+        public Outcome<Map<String, Object>> upsert(Object txOrNull, String table, String conflictColumn, Map<String, Object> row) {
+            Outcome<Map<String, Object>> out = delegate.upsert(txOrNull, table, conflictColumn, row);
+            return trace.recordPortCall(
+                    trace.currentNodeId(), "Db", "upsert", List.of(table, conflictColumn, row), out);
+        }
+
+        @Override
         public Outcome<List<String>> distinctStrings(String table, String column) {
             Outcome<List<String>> out = delegate.distinctStrings(table, column);
             return trace.recordPortCall(

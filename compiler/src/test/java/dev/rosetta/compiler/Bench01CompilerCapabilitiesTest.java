@@ -262,7 +262,7 @@ class Bench01CompilerCapabilitiesTest {
         String ddl = unit.ddlSql();
 
         assertTrue(
-                ddl.contains("CREATE INDEX IF NOT EXISTS idx_records_status_created ON records (status, created_at DESC, id ASC);\n"),
+                ddl.contains("CREATE INDEX IF NOT EXISTS \"idx_records_status_created\" ON \"records\" (\"status\", \"created_at\" DESC, \"id\" ASC);\n"),
                 "Expected composite pagination index in synthesized DDL:\n" + ddl
         );
         assertFalse(

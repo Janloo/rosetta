@@ -233,7 +233,7 @@ public final class RosettaParser {
                         : List.of();
                 yield new TypeSpecAst.PrimType(word, constraints);
             }
-            case "bool", "uuid", "time", "bytes", "unit" -> new TypeSpecAst.PrimType(word, List.of());
+            case "bool", "uuid", "time", "date", "bytes", "unit" -> new TypeSpecAst.PrimType(word, List.of());
             case "list", "opt", "page" -> {
                 expect(TokenKind.LBRACKET);
                 TypeSpecAst elem = parseTypeSpec();
@@ -507,13 +507,18 @@ public final class RosettaParser {
             advance();
             if (peek().isWord("http")) {
                 advance();
-                Token methodTok = peek();
-                if (methodTok.kind() != TokenKind.IDENT || !HTTP_METHODS.contains(methodTok.text())) {
-                    throw error(methodTok, "GET|POST|PUT|DELETE|PATCH", methodTok.text());
+                if (peek().isWord("fallback")) {
+                    advance();
+                    trigger = new TriggerAst.HttpTrigger("*", "*");
+                } else {
+                    Token methodTok = peek();
+                    if (methodTok.kind() != TokenKind.IDENT || !HTTP_METHODS.contains(methodTok.text())) {
+                        throw error(methodTok, "GET|POST|PUT|DELETE|PATCH|fallback", methodTok.text());
+                    }
+                    advance();
+                    String pathPattern = expect(TokenKind.STRING).text();
+                    trigger = new TriggerAst.HttpTrigger(methodTok.text(), pathPattern);
                 }
-                advance();
-                String pathPattern = expect(TokenKind.STRING).text();
-                trigger = new TriggerAst.HttpTrigger(methodTok.text(), pathPattern);
             } else if (peek().isWord("call")) {
                 advance();
                 expect(TokenKind.LPAREN);

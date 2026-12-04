@@ -12,6 +12,7 @@ import dev.rosetta.runtime.diag.UnifiedDiagnosticEnvelope;
 import dev.rosetta.runtime.port.ClockPort;
 
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.time.Instant;
 import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
@@ -80,6 +81,12 @@ public class StandardHttpPort implements HttpPort {
         return bindInternal(triggerInput, pathSchema, querySchema, bodySchema, true);
     }
 
+    @Override
+    public Outcome<Unit> parseBody(Object triggerInput) {
+        HttpIngress ingress = toIngress(triggerInput);
+        return StrictJsonCodec.parseRawJsonObject(ingress.rawBody());
+    }
+
     private Outcome<HttpReq> bindInternal(
             Object triggerInput,
             SchemaDescriptor pathSchema,
@@ -137,7 +144,7 @@ public class StandardHttpPort implements HttpPort {
                         Map.of("port", "Http", "param", fd.name())
                 );
             }
-            Outcome<Object> parsed = parseStringParam(raw, fd, fd.name(), "PathTypeErr", violations);
+            Outcome<Object> parsed = parseStringParam(raw, fd, fd.name(), "PathTypeErr", false, violations);
             if (parsed instanceof Outcome.Err<Object> err) {
                 return err.retype();
             }
@@ -163,6 +170,7 @@ public class StandardHttpPort implements HttpPort {
     ) {
         Map<String, Object> out = new LinkedHashMap<>(schema.fields().size());
         List<FieldViolation> violations = new ArrayList<>();
+        boolean collectTypeErrors = schema.additionalPropertiesAllowed();
 
         for (FieldDescriptor fd : schema.fields()) {
             boolean present = rawParams.containsKey(fd.name());
@@ -172,7 +180,7 @@ public class StandardHttpPort implements HttpPort {
                 } else if (fd.kind() == FieldKind.OPT) {
                     out.put(fd.name(), Opt.none());
                 } else if (fd.required()) {
-                    violations.add(new FieldViolation(fd.name(), "Query parameter is required"));
+                    violations.add(new FieldViolation(fd.name(), "REQUIRED", "Query parameter is required"));
                 }
                 continue;
             }
@@ -182,7 +190,7 @@ public class StandardHttpPort implements HttpPort {
                     ? Objects.requireNonNull(fd.elementDescriptor(), "OPT requires elementDescriptor")
                     : fd;
 
-            Outcome<Object> parsed = parseStringParam(raw, targetFd, fd.name(), "QueryTypeErr", violations);
+            Outcome<Object> parsed = parseStringParam(raw, targetFd, fd.name(), "QueryTypeErr", collectTypeErrors, violations);
             if (parsed instanceof Outcome.Err<Object> err) {
                 return err.retype();
             }
@@ -207,12 +215,17 @@ public class StandardHttpPort implements HttpPort {
             FieldDescriptor fd,
             String paramName,
             String typeErrVariant,
+            boolean collectTypeErrors,
             List<FieldViolation> violations
     ) {
         return switch (fd.kind()) {
             case UUID -> {
                 Outcome<UUID> u = StrictJsonCodec.parseStrictUuid(raw);
                 if (u.isErr()) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid UUID parameter"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Invalid UUID parameter"),
@@ -221,57 +234,83 @@ public class StandardHttpPort implements HttpPort {
                 }
                 yield Outcome.ok(u.unwrap());
             }
+            case DATE -> {
+                Outcome<String> d = StrictJsonCodec.parseStrictDate(raw);
+                if (d.isErr()) {
+                    violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid calendar date (YYYY-MM-DD)"));
+                    yield Outcome.ok(null);
+                }
+                yield Outcome.ok(d.unwrap());
+            }
             case INT -> {
-                final int v;
+                final BigInteger big;
                 try {
-                    v = Integer.parseInt(raw);
+                    if (raw == null || !raw.matches("^-?[0-9]+$")) {
+                        throw new NumberFormatException("Not a strict integer literal");
+                    }
+                    big = new BigInteger(raw);
                 } catch (NumberFormatException ex) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid integer parameter"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Invalid integer parameter"),
                             Map.of("port", "Http", "param", paramName)
                     );
                 }
-                boolean ok = true;
-                if (fd.minInt() != null && v < fd.minInt()) {
-                    violations.add(new FieldViolation(paramName, "Must be >= " + fd.minInt()));
-                    ok = false;
+                if (fd.minInt() != null && big.compareTo(BigInteger.valueOf(fd.minInt())) < 0) {
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Must be >= " + fd.minInt()));
+                    yield Outcome.ok(null);
                 }
-                if (fd.maxInt() != null && v > fd.maxInt()) {
-                    violations.add(new FieldViolation(paramName, "Must be <= " + fd.maxInt()));
-                    ok = false;
+                if (fd.maxInt() != null && big.compareTo(BigInteger.valueOf(fd.maxInt())) > 0) {
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Must be <= " + fd.maxInt()));
+                    yield Outcome.ok(null);
                 }
-                yield Outcome.ok(ok ? v : null);
+                if (big.compareTo(BigInteger.valueOf(Integer.MIN_VALUE)) < 0
+                        || big.compareTo(BigInteger.valueOf(Integer.MAX_VALUE)) > 0) {
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Integer out of 32-bit range"));
+                    yield Outcome.ok(null);
+                }
+                yield Outcome.ok(big.intValue());
             }
             case DEC -> {
                 final BigDecimal v;
                 try {
                     v = new BigDecimal(raw);
                 } catch (NumberFormatException ex) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid decimal parameter"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Invalid decimal parameter"),
                             Map.of("port", "Http", "param", paramName)
                     );
                 }
-                boolean ok = true;
                 if (fd.minDec() != null && v.compareTo(fd.minDec()) < 0) {
-                    violations.add(new FieldViolation(paramName, "Must be >= " + fd.minDec().toPlainString()));
-                    ok = false;
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Must be >= " + fd.minDec().toPlainString()));
+                    yield Outcome.ok(null);
                 }
                 if (fd.exclusiveMinDec() != null && v.compareTo(fd.exclusiveMinDec()) <= 0) {
-                    violations.add(new FieldViolation(paramName, "Must be > " + fd.exclusiveMinDec().toPlainString()));
-                    ok = false;
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Must be > " + fd.exclusiveMinDec().toPlainString()));
+                    yield Outcome.ok(null);
                 }
                 if (fd.maxDec() != null && v.compareTo(fd.maxDec()) > 0) {
-                    violations.add(new FieldViolation(paramName, "Must be <= " + fd.maxDec().toPlainString()));
-                    ok = false;
+                    violations.add(new FieldViolation(paramName, "OUT_OF_RANGE", "Must be <= " + fd.maxDec().toPlainString()));
+                    yield Outcome.ok(null);
                 }
-                yield Outcome.ok(ok ? v : null);
+                yield Outcome.ok(v);
             }
             case BOOL -> {
                 String norm = raw.toLowerCase(Locale.ROOT);
                 if (!"true".equals(norm) && !"false".equals(norm)) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid boolean parameter"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Invalid boolean parameter"),
@@ -282,6 +321,10 @@ public class StandardHttpPort implements HttpPort {
             }
             case ENUM -> {
                 if (!fd.enumValues().contains(raw)) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Unrecognized enum parameter value"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Unrecognized enum parameter value"),
@@ -294,6 +337,10 @@ public class StandardHttpPort implements HttpPort {
                 try {
                     yield Outcome.ok(Instant.parse(raw));
                 } catch (DateTimeParseException ex) {
+                    if (collectTypeErrors) {
+                        violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Invalid ISO-8601 timestamp parameter"));
+                        yield Outcome.ok(null);
+                    }
                     yield Outcome.err(
                             typeErrVariant,
                             Map.of("param", paramName, "msg", "Invalid ISO-8601 timestamp parameter"),
@@ -302,20 +349,20 @@ public class StandardHttpPort implements HttpPort {
                 }
             }
             case STR -> {
-                boolean ok = true;
-                if (fd.minLen() != null && raw.length() < fd.minLen()) {
-                    violations.add(new FieldViolation(paramName, "Length must be >= " + fd.minLen()));
-                    ok = false;
+                int cpLen = raw.codePointCount(0, raw.length());
+                if (fd.minLen() != null && cpLen < fd.minLen()) {
+                    violations.add(new FieldViolation(paramName, "TOO_SHORT", "Length must be >= " + fd.minLen()));
+                    yield Outcome.ok(null);
                 }
-                if (fd.maxLen() != null && raw.length() > fd.maxLen()) {
-                    violations.add(new FieldViolation(paramName, "Length must be <= " + fd.maxLen()));
-                    ok = false;
+                if (fd.maxLen() != null && cpLen > fd.maxLen()) {
+                    violations.add(new FieldViolation(paramName, "TOO_LONG", "Length must be <= " + fd.maxLen()));
+                    yield Outcome.ok(null);
                 }
                 if (fd.pattern() != null && !fd.pattern().matcher(raw).matches()) {
-                    violations.add(new FieldViolation(paramName, "Value does not match required format"));
-                    ok = false;
+                    violations.add(new FieldViolation(paramName, "INVALID_FORMAT", "Value does not match required format"));
+                    yield Outcome.ok(null);
                 }
-                yield Outcome.ok(ok ? raw : null);
+                yield Outcome.ok(raw);
             }
             default -> Outcome.err(
                     typeErrVariant,
@@ -395,7 +442,7 @@ public class StandardHttpPort implements HttpPort {
             String msg = FORBIDDEN_PUBLIC_LEAK_PATTERN.matcher(v.message()).find()
                     ? "Invalid field value"
                     : v.message();
-            cleaned.add(new FieldViolation(v.field(), msg));
+            cleaned.add(new FieldViolation(v.field(), v.code(), msg));
         }
         return List.copyOf(cleaned);
     }

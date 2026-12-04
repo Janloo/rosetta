@@ -714,7 +714,7 @@ public final class SmtVerificationEngine {
                 case BOOL -> SmtSort.BOOL;
                 case INT -> SmtSort.INT;
                 case DEC -> SmtSort.REAL;
-                case STR, UUID, TIME -> SmtSort.STR;
+                case STR, UUID, TIME, DATE -> SmtSort.STR;
                 default -> null;
             };
             case HirType.EnumType en -> new SmtSort.EnumSort(en.name(), en.variants());

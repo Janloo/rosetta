@@ -1,0 +1,7 @@
+{"op":"add_schema_field","schema":"ExpenseClaim","field":"reimbursableCents","type":"int(>=0)","default":"0"}
+{"op":"add_oracle","artifact":"Claim.Create","kind":"inv","expr":"reimbursableCents >= 0 && reimbursableCents <= body.amountCents"}
+{"op":"add_node","artifact":"Claim.Create","node":"reimbursableCents","after":"capOk","expr":"if body.category == MEALS then if body.amountCents > 500 then body.amountCents - 500 else 0 else body.amountCents"}
+{"op":"replace_node","artifact":"Claim.Create","node":"row","expr":"{id: id, claimantId: uid, costCenterId: cc.id, costCenterCode: cc.code, title: body.title, category: body.category, amountCents: body.amountCents, reimbursableCents: reimbursableCents, status: DRAFT, approverId: None, decisionNote: None, version: 1, createdAt: now, updatedAt: now}"}
+{"op":"add_oracle","artifact":"Claim.Update","kind":"inv","expr":"reimbursableCents >= 0 && reimbursableCents <= body.amountCents"}
+{"op":"add_node","artifact":"Claim.Update","node":"reimbursableCents","after":"capOk","expr":"if body.category == MEALS then if body.amountCents > 500 then body.amountCents - 500 else 0 else body.amountCents"}
+{"op":"replace_node","artifact":"Claim.Update","node":"upd","expr":"Db.updateOptimistic[ExpenseClaim](\"expense_claims\", cur.id, body.expectedVersion, {title: body.title, category: body.category, amountCents: body.amountCents, reimbursableCents: reimbursableCents, updatedAt: now})"}

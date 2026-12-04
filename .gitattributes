@@ -1,0 +1,8 @@
+# Enforce LF line endings across platforms (prevents CRLF test failures on Windows)
+* text=auto eol=lf
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.jar binary
+*.wasm binary
+*.zip binary
+*.png binary

@@ -48,6 +48,7 @@ import java.util.function.Consumer;
 public final class LoomHttpServer implements AutoCloseable {
 
     public static final String ENV_SERVER_PORT = "SERVER_PORT";
+    public static final String ENV_SERVER_ADDRESS = "SERVER_ADDRESS";
     public static final int DEFAULT_PORT = 8080;
     public static final int MAX_BODY_BYTES = 64 * 1024;
 
@@ -122,6 +123,7 @@ public final class LoomHttpServer implements AutoCloseable {
     private final ExecutorService virtualExecutor;
     private final EvidenceVector basePorts;
     private final List<CompiledRoute> routes;
+    private final RouteRegistration fallbackRoute;
     private final DagIndex dagIndex;
     private final PrivacyScrubber scrubber;
     private final Consumer<String> diagnosticSink;
@@ -145,12 +147,18 @@ public final class LoomHttpServer implements AutoCloseable {
 
         List<CompiledRoute> compiled = new ArrayList<>(registrations.size() + 1);
         boolean hasExplicitHealth = false;
+        RouteRegistration registeredFallback = null;
         for (RouteRegistration reg : registrations) {
+            if ("*".equals(reg.method()) && "*".equals(reg.pathPattern())) {
+                registeredFallback = reg;
+                continue;
+            }
             if ("GET".equals(reg.method()) && "/health".equals(reg.pathPattern())) {
                 hasExplicitHealth = true;
             }
             compiled.add(new CompiledRoute(reg, splitPathSegments(reg.pathPattern())));
         }
+        this.fallbackRoute = registeredFallback;
         if (!hasExplicitHealth) {
             RouteRegistration defaultHealth = new RouteRegistration(
                     "GET",
@@ -167,7 +175,11 @@ public final class LoomHttpServer implements AutoCloseable {
         this.routes = List.copyOf(compiled);
 
         try {
-            this.server = HttpServer.create(new InetSocketAddress(port), 0);
+            String bindAddr = resolveAddressFromEnv();
+            InetSocketAddress isa = (bindAddr == null || bindAddr.isBlank())
+                    ? new InetSocketAddress(port)
+                    : new InetSocketAddress(bindAddr, port);
+            this.server = HttpServer.create(isa, 0);
         } catch (IOException ex) {
             throw new IllegalStateException("Failed binding LoomHttpServer on port " + port, ex);
         }
@@ -186,6 +198,11 @@ public final class LoomHttpServer implements AutoCloseable {
             return DEFAULT_PORT;
         }
         return Integer.parseInt(raw.trim());
+    }
+
+    public static String resolveAddressFromEnv() {
+        String raw = System.getenv(ENV_SERVER_ADDRESS);
+        return (raw == null || raw.isBlank()) ? null : raw.trim();
     }
 
     public LoomHttpServer start() {
@@ -228,6 +245,8 @@ public final class LoomHttpServer implements AutoCloseable {
             }
 
             MatchResult match = matchRoute(method, reqSegments);
+            RouteRegistration reg;
+            Map<String, String> matchedParams;
             if (match.route() == null) {
                 if (!match.allowedMethods().isEmpty()) {
                     String allow = String.join(", ", match.allowedMethods());
@@ -235,11 +254,18 @@ public final class LoomHttpServer implements AutoCloseable {
                             .fail(405, "BAD_REQUEST", "CONTRACT", "HTTP method not allowed", List.of())
                             .withHeader("Allow", allow);
                     writeHttpOut(exchange, notAllowed);
+                    return;
+                } else if (fallbackRoute != null) {
+                    reg = fallbackRoute;
+                    matchedParams = Map.of();
                 } else {
                     HttpOut notFound = reqHttp.fail(404, "RECORD_NOT_FOUND", "NOT_FOUND", "Endpoint not found", List.of());
                     writeHttpOut(exchange, notFound);
+                    return;
                 }
-                return;
+            } else {
+                reg = match.route().registration();
+                matchedParams = match.pathParams();
             }
 
             byte[] rawBodyBytes;
@@ -254,11 +280,10 @@ public final class LoomHttpServer implements AutoCloseable {
 
             String rawBody = rawBodyBytes.length == 0 ? "" : new String(rawBodyBytes, StandardCharsets.UTF_8);
             Map<String, String> reqHeaders = extractFirstHeaders(exchange.getRequestHeaders());
-            HttpIngress ingress = new HttpIngress(method, rawPath, match.pathParams(), queryParams, rawBody, reqHeaders);
+            HttpIngress ingress = new HttpIngress(method, rawPath, matchedParams, queryParams, rawBody, reqHeaders);
 
             ExecutionTraceBuffer trace = new ExecutionTraceBuffer();
             EvidenceVector requestPorts = TracingPorts.wrap(basePorts.withHttp(reqHttp), trace);
-            RouteRegistration reg = match.route().registration();
 
             HttpOut httpOut = invokeArtifactSafely(reg, requestPorts, reqHttp, trace, ingress);
             try {

@@ -3,6 +3,7 @@ package dev.rosetta.runtime.port.http;
 import dev.rosetta.runtime.core.FieldViolation;
 import dev.rosetta.runtime.core.Outcome;
 import dev.rosetta.runtime.core.SchemaDescriptor;
+import dev.rosetta.runtime.core.Unit;
 import dev.rosetta.runtime.diag.UnifiedDiagnosticEnvelope;
 import dev.rosetta.runtime.port.ClockPort;
 
@@ -28,6 +29,10 @@ public interface HttpPort {
             SchemaDescriptor querySchema,
             SchemaDescriptor bodySchema
     );
+
+    default Outcome<Unit> parseBody(Object triggerInput) {
+        return Outcome.ok(Unit.INSTANCE);
+    }
 
     HttpOut reply(int status, Object body);
 

@@ -25,7 +25,8 @@ import java.util.Objects;
  */
 public final class NioFsPort implements FsPort {
 
-    public static final String ENV_EXPORT_DIR = "BENCH01_EXPORT_DIR";
+    public static final String ENV_EXPORT_DIR = "ROSETTA_EXPORT_DIR";
+    public static final String LEGACY_ENV_EXPORT_DIR = "BENCH01_EXPORT_DIR";
 
     private final Path rootDir;
 
@@ -36,6 +37,9 @@ public final class NioFsPort implements FsPort {
 
     public static NioFsPort fromEnv() {
         String raw = System.getenv(ENV_EXPORT_DIR);
+        if (raw == null || raw.isBlank()) {
+            raw = System.getenv(LEGACY_ENV_EXPORT_DIR);
+        }
         Path dir = (raw == null || raw.isBlank()) ? Path.of("build", "rosetta-exports") : Path.of(raw);
         return new NioFsPort(dir);
     }

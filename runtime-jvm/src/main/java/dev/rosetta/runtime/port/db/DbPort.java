@@ -92,6 +92,33 @@ public interface DbPort extends AutoCloseable {
 
     Outcome<Integer> count(Object txOrNull, String table, Map<String, Object> eqFilters);
 
+    default Outcome<Integer> sumInt(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        return Outcome.ok(0);
+    }
+
+    default Outcome<java.math.BigDecimal> sumDec(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        return Outcome.ok(java.math.BigDecimal.ZERO);
+    }
+
+    default Outcome<Map<String, Object>> upsert(
+            Object txOrNull,
+            String table,
+            String conflictColumn,
+            Map<String, Object> row
+    ) {
+        Outcome<Map<String, Object>> inserted = insert(txOrNull, table, row);
+        if (inserted.isOk()) {
+            return inserted;
+        }
+        if (inserted instanceof Outcome.Err<Map<String, Object>> err && "Unique".equals(err.variant())) {
+            Object keyVal = row.get(conflictColumn);
+            if (keyVal != null) {
+                return getBy(txOrNull, table, conflictColumn, keyVal);
+            }
+        }
+        return inserted;
+    }
+
     Outcome<List<String>> distinctStrings(String table, String column);
 
     @Override

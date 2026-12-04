@@ -653,6 +653,68 @@ public final class MemDbPort implements DbPort {
     }
 
     @Override
+    public Outcome<Integer> sumInt(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        SqlIdentifiers.requireValidIdentifier(table, "table");
+        String col = SqlIdentifiers.requireValidIdentifier(column, "column");
+        lock.lock();
+        try {
+            Outcome.Err<Integer> fault = pollFault(table);
+            if (fault != null) {
+                return fault;
+            }
+            Map<String, LinkedHashMap<String, Map<String, Object>>> targetStore = selectStore(txOrNull);
+            LinkedHashMap<String, Map<String, Object>> tableMap = targetStore.get(table);
+            if (tableMap == null || tableMap.isEmpty()) {
+                return Outcome.ok(0);
+            }
+            int total = 0;
+            for (Map<String, Object> row : tableMap.values()) {
+                if (matchesFilters(row, eqFilters, targetStore)) {
+                    Object v = row.get(col);
+                    if (v instanceof Number n) {
+                        total += n.intValue();
+                    }
+                }
+            }
+            return Outcome.ok(total);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
+    public Outcome<java.math.BigDecimal> sumDec(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        SqlIdentifiers.requireValidIdentifier(table, "table");
+        String col = SqlIdentifiers.requireValidIdentifier(column, "column");
+        lock.lock();
+        try {
+            Outcome.Err<java.math.BigDecimal> fault = pollFault(table);
+            if (fault != null) {
+                return fault;
+            }
+            Map<String, LinkedHashMap<String, Map<String, Object>>> targetStore = selectStore(txOrNull);
+            LinkedHashMap<String, Map<String, Object>> tableMap = targetStore.get(table);
+            if (tableMap == null || tableMap.isEmpty()) {
+                return Outcome.ok(java.math.BigDecimal.ZERO);
+            }
+            java.math.BigDecimal total = java.math.BigDecimal.ZERO;
+            for (Map<String, Object> row : tableMap.values()) {
+                if (matchesFilters(row, eqFilters, targetStore)) {
+                    Object v = row.get(col);
+                    if (v instanceof java.math.BigDecimal bd) {
+                        total = total.add(bd);
+                    } else if (v instanceof Number n) {
+                        total = total.add(java.math.BigDecimal.valueOf(n.doubleValue()));
+                    }
+                }
+            }
+            return Outcome.ok(total);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Override
     public Outcome<List<String>> distinctStrings(String table, String column) {
         SqlIdentifiers.requireValidIdentifier(table, "table");
         String col = SqlIdentifiers.requireValidIdentifier(column, "column").toLowerCase(Locale.ROOT);

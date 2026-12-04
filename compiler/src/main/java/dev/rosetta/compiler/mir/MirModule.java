@@ -26,12 +26,12 @@ import java.util.Map;
 import java.util.Set;
 
 /**
- * Mid-Level IR (MIR) Typed SSA/ANF DAG with {@code DeadNodeElimPass} and {@code EvidencePassingPass}.
+ * Mid-Level IR (MIR) Typed SSA/ANF DAG with {@code DeadNodeElimPass} and
+ * {@code EvidencePassingPass}.
  */
 public record MirModule(
         HirModule hir,
-        List<MirArtifact> artifacts
-) {
+        List<MirArtifact> artifacts) {
 
     public record EvidenceCallSpec(
             String portName,
@@ -41,8 +41,7 @@ public record MirModule(
             HirType typeArg,
             List<ExprAst> args,
             Map<String, VariantSpec> errorVariants,
-            boolean earlyExitArms
-    ) {
+            boolean earlyExitArms) {
     }
 
     public record MirNode(
@@ -52,8 +51,7 @@ public record MirModule(
             NodeDeclAst astNode,
             HirType valueType,
             EvidenceCallSpec evidenceCall,
-            List<String> incomingEdges
-    ) {
+            List<String> incomingEdges) {
     }
 
     public record MirArtifact(
@@ -63,8 +61,7 @@ public record MirModule(
             List<MirNode> nodes,
             ExprAst emitExpr,
             Map<String, HirType> nodeTypes,
-            Set<String> linearTxNodes
-    ) {
+            Set<String> linearTxNodes) {
     }
 
     public static MirModule lower(CheckResult checked) {
@@ -83,8 +80,7 @@ public record MirModule(
     private static MirArtifact buildArtifactMir(
             HirModule hir,
             ArtifactDeclAst art,
-            CheckedArtifactInfo info
-    ) {
+            CheckedArtifactInfo info) {
         Set<String> allNodeIds = new LinkedHashSet<>();
         for (NodeDeclAst n : art.nodes()) {
             allNodeIds.add(n.id());
@@ -97,8 +93,11 @@ public record MirModule(
             HirLowerer.collectNodeRefs(n, allNodeIds, deps);
 
             EvidenceCallSpec evCall = resolveEvidencePassing(hir, art, n, info);
+            boolean nestedPortCall = (n.rhs() instanceof NodeRhsAst.ExprRhs er)
+                    && containsPortCall(er.expr(), hir.ports());
             boolean effectful = (n.rhs() instanceof NodeRhsAst.GuardRhs)
                     || evCall != null
+                    || nestedPortCall
                     || info.linearTxNodes().contains(n.id());
             HirType valType = info.nodeTypes().getOrDefault(n.id(), HirType.ANY);
 
@@ -109,8 +108,7 @@ public record MirModule(
                     n,
                     valType,
                     evCall,
-                    List.copyOf(deps)
-            ));
+                    List.copyOf(deps)));
         }
 
         String artHash = hir.digest().artifactHash(art.qualifiedName());
@@ -121,13 +119,13 @@ public record MirModule(
                 List.copyOf(nodes),
                 art.emitExpr(),
                 info.nodeTypes(),
-                info.linearTxNodes()
-        );
+                info.linearTxNodes());
     }
 
     /**
      * Dead-Node Elimination Pass: retains all nodes reachable from {@code emitExpr}
-     * and all effectful/guard/linear nodes along with their upstream transitive closure.
+     * and all effectful/guard/linear nodes along with their upstream transitive
+     * closure.
      */
     public static MirArtifact runDeadNodeElimPass(MirArtifact artifact) {
         Map<String, MirNode> byId = new LinkedHashMap<>();
@@ -174,8 +172,7 @@ public record MirModule(
                         n.astNode(),
                         n.valueType(),
                         n.evidenceCall(),
-                        n.incomingEdges()
-                ));
+                        n.incomingEdges()));
             }
         }
 
@@ -186,20 +183,83 @@ public record MirModule(
                 List.copyOf(kept),
                 artifact.emitExpr(),
                 artifact.nodeTypes(),
-                artifact.linearTxNodes()
-        );
+                artifact.linearTxNodes());
     }
 
     /**
-     * Evidence-Passing Pass: lowers capability {@code Port.op(...)} calls into direct
-     * {@link EvidenceCallSpec} entries targeting {@code EvidenceVector} slots without continuation capture.
+     * Evidence-Passing Pass: lowers capability {@code Port.op(...)} calls into
+     * direct
+     * {@link EvidenceCallSpec} entries targeting {@code EvidenceVector} slots
+     * without continuation capture.
      */
+    private static boolean containsPortCall(ExprAst expr, Map<String, PortSpec> ports) {
+        if (expr == null) {
+            return false;
+        }
+        return switch (expr) {
+            case ExprAst.CallExpr call -> {
+                if (call.callee() instanceof ExprAst.FieldAccessExpr fa
+                        && fa.target() instanceof ExprAst.IdentExpr id
+                        && ports.containsKey(id.name())) {
+                    yield true;
+                }
+                if (containsPortCall(call.callee(), ports)) {
+                    yield true;
+                }
+                for (ExprAst arg : call.args()) {
+                    if (containsPortCall(arg, ports)) {
+                        yield true;
+                    }
+                }
+                yield false;
+            }
+            case ExprAst.IfExpr iff -> containsPortCall(iff.cond(), ports)
+                    || containsPortCall(iff.thenExpr(), ports)
+                    || containsPortCall(iff.elseExpr(), ports);
+            case ExprAst.MatchExpr m -> {
+                if (containsPortCall(m.scrutinee(), ports)) {
+                    yield true;
+                }
+                for (ExprAst.MatchArmAst arm : m.arms()) {
+                    if (containsPortCall(arm.body(), ports)) {
+                        yield true;
+                    }
+                }
+                yield false;
+            }
+            case ExprAst.ParenExpr p -> containsPortCall(p.inner(), ports);
+            case ExprAst.UnaryExpr u -> containsPortCall(u.operand(), ports);
+            case ExprAst.BinaryExpr b -> containsPortCall(b.left(), ports) || containsPortCall(b.right(), ports);
+            case ExprAst.FieldAccessExpr fa -> containsPortCall(fa.target(), ports);
+            case ExprAst.RecordExpr rec -> {
+                if (containsPortCall(rec.spread(), ports)) {
+                    yield true;
+                }
+                for (ExprAst.FieldAssignAst f : rec.fields()) {
+                    if (containsPortCall(f.value(), ports)) {
+                        yield true;
+                    }
+                }
+                yield false;
+            }
+            case ExprAst.ListExpr lst -> {
+                for (ExprAst e : lst.elements()) {
+                    if (containsPortCall(e, ports)) {
+                        yield true;
+                    }
+                }
+                yield false;
+            }
+            case ExprAst.LambdaExpr lam -> containsPortCall(lam.body(), ports);
+            default -> false;
+        };
+    }
+
     private static EvidenceCallSpec resolveEvidencePassing(
             HirModule hir,
             ArtifactDeclAst art,
             NodeDeclAst node,
-            CheckedArtifactInfo info
-    ) {
+            CheckedArtifactInfo info) {
         if (!(node.rhs() instanceof NodeRhsAst.ExprRhs(ExprAst expr))) {
             return null;
         }
@@ -241,8 +301,7 @@ public record MirModule(
                 resolvedTypeArg,
                 call.args(),
                 Collections.unmodifiableMap(errs),
-                earlyExit
-        );
+                earlyExit);
     }
 
     private static HirType resolveTypeArg(HirModule hir, TypeSpecAst spec) {
@@ -253,7 +312,8 @@ public record MirModule(
                 case "opt" -> new HirType.OptType(resolveTypeArg(hir, c.args().get(0)));
                 case "list" -> new HirType.ListType(resolveTypeArg(hir, c.args().get(0)));
                 case "page" -> new HirType.PageType(resolveTypeArg(hir, c.args().get(0)));
-                case "map" -> new HirType.MapType(resolveTypeArg(hir, c.args().get(0)), resolveTypeArg(hir, c.args().get(1)));
+                case "map" ->
+                    new HirType.MapType(resolveTypeArg(hir, c.args().get(0)), resolveTypeArg(hir, c.args().get(1)));
                 default -> HirType.ANY;
             };
             default -> HirType.ANY;

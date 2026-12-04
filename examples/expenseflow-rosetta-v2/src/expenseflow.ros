@@ -1,0 +1,325 @@
+module expenseflow_rosetta
+
+schema OperatorRole = enum[EMPLOYEE, APPROVER]
+
+schema ExpenseCategory = enum[TRAVEL, MEALS, LODGING, HARDWARE, TRAINING]
+
+schema ClaimStatus = enum[DRAFT, SUBMITTED, APPROVED, REJECTED]
+
+schema DecisionAction = enum[APPROVE, REJECT]
+
+schema VoucherFormat = enum[JSON, CSV]
+
+schema Email = str(3..120, ~"^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$")
+
+schema FullName = str(1..80, ~"^.*\\S.*$")
+
+schema Iban = str(15..34, ~"^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$")
+
+schema Password = str(8..128, ~"^.*\\S.*$")
+
+schema CostCenterCode = str(2..24, ~"^[A-Z0-9-]+$")
+
+@table("operators")
+schema Operator {
+  @pk id: uuid,
+  @unique("uq_operators_email") @pii email: Email,
+  @pii fullName: FullName,
+  role: OperatorRole,
+  @sensitive iban: Iban,
+  @secret passwordHash: str(1..255),
+  createdAt: time
+}
+
+@table("cost_centers")
+schema CostCenter {
+  @pk id: uuid,
+  @unique("uq_cost_centers_code") code: CostCenterCode,
+  name: str(1..100, ~"^.*\\S.*$"),
+  maxClaimCents: int(100..10000000),
+  active: bool = true,
+  createdAt: time
+}
+
+@table("expense_claims")
+schema ExpenseClaim {
+  @pk id: uuid,
+  claimantId: uuid,
+  costCenterId: uuid,
+  costCenterCode: CostCenterCode,
+  title: str(1..140, ~"^.*\\S.*$"),
+  category: ExpenseCategory,
+  amountCents: int(1..10000000),
+  status: ClaimStatus = "DRAFT",
+  approverId: opt[uuid],
+  decisionNote: opt[str(1..300)],
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time,
+  reimbursableCents: int(>=0) = 0,
+  voucherIssued: bool = false
+}
+
+schema RegisterOperatorReq {
+  @pii email: Email,
+  @pii fullName: FullName,
+  role: OperatorRole,
+  @sensitive iban: Iban,
+  @secret password: Password
+}
+
+schema LoginReq {
+  @pii email: Email,
+  @secret password: Password
+}
+
+schema CreateCostCenterReq = omit[CostCenter, id, createdAt]
+
+schema ListCostCentersQuery {
+  active: opt[bool],
+  page: int(0..10000) = 0,
+  size: int(1..100) = 20
+}
+
+schema CreateClaimReq = pick[ExpenseClaim, costCenterCode, title, category, amountCents]
+
+schema ListClaimsQuery {
+  status: opt[ClaimStatus],
+  costCenterCode: opt[CostCenterCode],
+  claimantId: opt[uuid],
+  page: int(0..10000) = 0,
+  size: int(1..100) = 20
+}
+
+schema UpdateClaimReq = extend[pick[ExpenseClaim, title, category, amountCents], {expectedVersion: int(>=1)}]
+
+schema SubmitClaimReq {
+  expectedVersion: int(>=1)
+}
+
+schema DecideClaimReq {
+  action: DecisionAction,
+  decisionNote: str(1..300, ~"^.*\\S.*$"),
+  expectedVersion: int(>=1)
+}
+
+schema IssueVoucherReq {
+  format: opt[VoucherFormat]
+}
+
+policy HttpStd {
+  | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+  | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  | Unauthorized(msg) -> Http.fail(401, "UNAUTHORIZED", "SECURITY", msg, [])
+  | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database error", [])
+}
+
+policy Unique409(code: str, msg: str) {
+  | Unique(constraint) -> Http.fail(409, code, "DB_CONSTRAINT", msg, [])
+}
+
+policy ClaimStd {
+  | NotFound -> Http.fail(404, "CLAIM_NOT_FOUND", "NOT_FOUND", "Expense claim not found", [])
+  | ForbiddenNotOwner -> Http.fail(403, "FORBIDDEN_NOT_OWNER", "SECURITY", "Only the claimant can modify or submit this claim", [])
+  | ForbiddenRole -> Http.fail(403, "FORBIDDEN_ROLE", "SECURITY", "Approver role required", [])
+  | SelfApproval -> Http.fail(403, "SELF_APPROVAL_FORBIDDEN", "SECURITY", "Self-approval is forbidden", [])
+  | ClaimNotEditable -> Http.fail(409, "CLAIM_NOT_EDITABLE", "INVARIANT", "Only DRAFT claims can be edited", [])
+  | InvalidTransition -> Http.fail(409, "INVALID_STATE_TRANSITION", "INVARIANT", "Invalid claim state transition", [])
+  | ClaimNotApproved -> Http.fail(409, "CLAIM_NOT_APPROVED", "INVARIANT", "Claim must be APPROVED before issuing voucher", [])
+  | ExceedsCap -> Http.fail(422, "EXCEEDS_COST_CENTER_CAP", "INVARIANT", "Claim amount exceeds cost center cap", [])
+  | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Optimistic lock conflict", [])
+  | FsIo(errno, msg) -> Http.fail(503, "VOUCHER_IO_ERROR", "FS_IO", "Failed writing voucher file", [])
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact Operator.Register [Http, Db, Auth, Clock, Id] -> HttpOut {
+  on http POST "/api/operators"
+  use policy HttpStd, Unique409("DUPLICATE_OPERATOR", "Operator email already exists")
+  body = Http.bind[RegisterOperatorReq]("body")
+  id = Id.uuid()
+  now = Clock.now()
+  pwHash = Auth.hashPassword(body.password)
+  saved = Db.insert[Operator]("operators", {id: id, email: body.email, fullName: body.fullName, role: body.role, iban: body.iban, passwordHash: pwHash, createdAt: now})
+  tok = Auth.issueToken(id)
+  emit Http.reply(201, {id: saved.id, email: saved.email, fullName: saved.fullName, role: saved.role, token: tok})
+}
+
+artifact Auth.Login [Http, Db, Auth] -> HttpOut {
+  on http POST "/api/auth/login"
+  use policy HttpStd
+  body = Http.bind[LoginReq]("body")
+  oper = Db.getBy[Operator]("operators", "email", body.email)
+    | NotFound -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+  pwOk = guard Auth.verifyPassword(body.password, oper.passwordHash) else BadCreds
+    | BadCreds -> Http.fail(401, "INVALID_CREDENTIALS", "SECURITY", "Invalid email or password", [])
+  tok = Auth.issueToken(oper.id)
+  emit Http.reply(200, {id: oper.id, email: oper.email, fullName: oper.fullName, role: oper.role, token: tok})
+}
+
+artifact CostCenter.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/cost-centers"
+  use policy HttpStd, ClaimStd, Unique409("DUPLICATE_COST_CENTER", "Cost center code already exists")
+  uid = Http.requireAuth()
+  body = Http.bind[CreateCostCenterReq]("body")
+  actor = Db.get[Operator]("operators", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "Operator not found", [])
+  roleOk = guard actor.role == APPROVER else ForbiddenRole
+  id = Id.uuid()
+  now = Clock.now()
+  saved = Db.insert[CostCenter]("cost_centers", {id: id, code: body.code, name: body.name, maxClaimCents: body.maxClaimCents, active: body.active, createdAt: now})
+  emit Http.reply(201, saved)
+}
+
+artifact CostCenter.List [Http, Db] -> HttpOut {
+  on http GET "/api/cost-centers"
+  use policy HttpStd
+  uid = Http.requireAuth()
+  q = Http.bind[ListCostCentersQuery]("query")
+  pageOut = Db.queryPage[CostCenter]("cost_centers", {active: q.active}, "code ASC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Claim.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/claims"
+  use policy HttpStd, ClaimStd, Unique409("DUPLICATE_CLAIM", "Duplicate claim")
+  inv row.amountCents <= cc.maxClaimCents
+  inv row.version >= 1
+  inv reimbursableCents >= 0 && reimbursableCents <= body.amountCents
+  uid = Http.requireAuth()
+  body = Http.bind[CreateClaimReq]("body")
+  cc = Db.getBy[CostCenter]("cost_centers", "code", body.costCenterCode)
+    | NotFound -> Http.fail(404, "COST_CENTER_NOT_FOUND", "NOT_FOUND", "Cost center not found", [])
+  activeOk = guard cc.active else InactiveCc
+    | InactiveCc -> Http.fail(409, "INACTIVE_COST_CENTER", "INVARIANT", "Cost center is inactive", [])
+  capOk = guard body.amountCents <= cc.maxClaimCents else ExceedsCap
+  reimbursableCents = if body.category == MEALS then if body.amountCents > 500 then body.amountCents - 500 else 0 else body.amountCents
+  id = Id.uuid()
+  now = Clock.now()
+  row = {id: id, claimantId: uid, costCenterId: cc.id, costCenterCode: cc.code, title: body.title, category: body.category, amountCents: body.amountCents, reimbursableCents: reimbursableCents, status: DRAFT, approverId: None, decisionNote: None, version: 1, createdAt: now, updatedAt: now}
+  saved = Db.insert[ExpenseClaim]("expense_claims", row)
+  emit Http.reply(201, saved)
+}
+
+artifact Claim.List [Http, Db] -> HttpOut {
+  on http GET "/api/claims"
+  use policy HttpStd
+  uid = Http.requireAuth()
+  q = Http.bind[ListClaimsQuery]("query")
+  pageOut = Db.queryPage[ExpenseClaim]("expense_claims", {status: q.status, costCenterCode: q.costCenterCode, claimantId: q.claimantId}, "created_at DESC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Claim.Get [Http, Db] -> HttpOut {
+  on http GET "/api/claims/{id}"
+  use policy HttpStd, ClaimStd
+  uid = Http.requireAuth()
+  id = Http.bind[uuid]("path.id")
+  cur = Db.get[ExpenseClaim]("expense_claims", id)
+  emit Http.reply(200, cur)
+}
+
+artifact Claim.Update [Http, Db, Clock] -> HttpOut {
+  on http PUT "/api/claims/{id}"
+  use policy HttpStd, ClaimStd
+  inv cur.status == DRAFT
+  inv body.amountCents <= cc.maxClaimCents
+  inv reimbursableCents >= 0 && reimbursableCents <= body.amountCents
+  uid = Http.requireAuth()
+  id = Http.bind[uuid]("path.id")
+  body = Http.bind[UpdateClaimReq]("body")
+  cur = Db.get[ExpenseClaim]("expense_claims", id)
+  ownerOk = guard cur.claimantId == uid else ForbiddenNotOwner
+  draftOk = guard cur.status == DRAFT else ClaimNotEditable
+  cc = Db.get[CostCenter]("cost_centers", cur.costCenterId)
+    | NotFound -> Http.fail(404, "COST_CENTER_NOT_FOUND", "NOT_FOUND", "Cost center not found", [])
+  capOk = guard body.amountCents <= cc.maxClaimCents else ExceedsCap
+  reimbursableCents = if body.category == MEALS then if body.amountCents > 500 then body.amountCents - 500 else 0 else body.amountCents
+  now = Clock.now()
+  upd = Db.updateOptimistic[ExpenseClaim]("expense_claims", cur.id, body.expectedVersion, {title: body.title, category: body.category, amountCents: body.amountCents, reimbursableCents: reimbursableCents, updatedAt: now})
+  emit Http.reply(200, upd)
+}
+
+artifact Claim.Submit [Http, Db, Clock] -> HttpOut {
+  on http POST "/api/claims/{id}/submit"
+  use policy HttpStd, ClaimStd
+  inv cur.status == DRAFT
+  uid = Http.requireAuth()
+  id = Http.bind[uuid]("path.id")
+  body = Http.bind[SubmitClaimReq]("body")
+  cur = Db.get[ExpenseClaim]("expense_claims", id)
+  ownerOk = guard cur.claimantId == uid else ForbiddenNotOwner
+  draftOk = guard cur.status == DRAFT else InvalidTransition
+  now = Clock.now()
+  upd = Db.updateOptimistic[ExpenseClaim]("expense_claims", cur.id, body.expectedVersion, {status: SUBMITTED, updatedAt: now})
+  emit Http.reply(200, upd)
+}
+
+artifact Claim.Decide [Http, Db, Clock] -> HttpOut {
+  on http POST "/api/claims/{id}/decide"
+  use policy HttpStd, ClaimStd
+  inv cur.status == SUBMITTED
+  inv uid != cur.claimantId
+  uid = Http.requireAuth()
+  id = Http.bind[uuid]("path.id")
+  body = Http.bind[DecideClaimReq]("body")
+  actor = Db.get[Operator]("operators", uid)
+    | NotFound -> Http.fail(401, "UNAUTHORIZED", "SECURITY", "Operator not found", [])
+  roleOk = guard actor.role == APPROVER else ForbiddenRole
+  cur = Db.get[ExpenseClaim]("expense_claims", id)
+  noSelf = guard uid != cur.claimantId else SelfApproval
+  subOk = guard cur.status == SUBMITTED else InvalidTransition
+  nextStatus = match body.action { | APPROVE -> APPROVED | REJECT -> REJECTED }
+  now = Clock.now()
+  upd = Db.updateOptimistic[ExpenseClaim]("expense_claims", cur.id, body.expectedVersion, {status: nextStatus, approverId: Some(uid), decisionNote: Some(body.decisionNote), updatedAt: now})
+  emit Http.reply(200, upd)
+}
+
+artifact Claim.Voucher [Http, Db, Fs, Clock, Codec, Hash] -> HttpOut {
+  on http POST "/api/claims/{id}/voucher"
+  use policy HttpStd, ClaimStd
+  inv cur.status == APPROVED
+  inv bytes >= 1
+  inv !cur.voucherIssued
+  uid = Http.requireAuth()
+  id = Http.bind[uuid]("path.id")
+  optBody = Http.bindOpt[IssueVoucherReq]("body")
+  fmt = match optBody { | Some(r) -> match r.format { | Some(f) -> f | None -> JSON } | None -> JSON }
+  cur = Db.get[ExpenseClaim]("expense_claims", id)
+  appOk = guard cur.status == APPROVED else ClaimNotApproved
+  notIssued = guard !cur.voucherIssued else VoucherIssued
+    | VoucherIssued -> Http.fail(409, "VOUCHER_ALREADY_ISSUED", "INVARIANT", "Voucher already issued", [])
+  now = Clock.now()
+  doc = {...cur, voucherIssued: true}
+  fileName = match fmt { | JSON -> "voucher-" + cur.id + ".json" | CSV -> "voucher-" + cur.id + ".csv" }
+  payload = match fmt { | JSON -> Codec.toJson(doc) | CSV -> Codec.toCsv(doc, ["id", "claimantId", "costCenterId", "costCenterCode", "title", "category", "amountCents", "reimbursableCents", "status", "approverId", "decisionNote", "version", "voucherIssued"]) }
+  bytes = Fs.writeAtomic(fileName, payload)
+  sha = Hash.sha256Hex(payload)
+  marked = Db.updateBy[ExpenseClaim]("expense_claims", cur.id, {voucherIssued: true, updatedAt: now})
+  emit Http.reply(200, {claimId: cur.id, format: fmt, fileName: fileName, bytesWritten: bytes, checksumSha256: sha, generatedAt: now})
+}
+
+topology Prod {
+  target "jvm:21"
+  serve *
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Fs = NioFs()
+  bind Auth = JwtAuth()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}
+
+topology TestPure {
+  target "jvm:21"
+  serve *
+  bind Http = MemHttp()
+  bind Db = MemDb()
+  bind Fs = MemFs()
+  bind Auth = PureAuth()
+  bind Clock = FixedClock("2026-12-02T09:00:00Z")
+  bind Id = SeqUuid(1)
+}

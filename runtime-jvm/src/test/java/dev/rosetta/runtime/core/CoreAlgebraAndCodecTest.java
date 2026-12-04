@@ -138,7 +138,7 @@ class CoreAlgebraAndCodecTest {
         // SqlIdentifiers strict validation
         assertThrows(IllegalArgumentException.class, () -> SqlIdentifiers.requireValidIdentifier("records; DROP TABLE x", "table"));
         assertThrows(IllegalArgumentException.class, () -> SqlIdentifiers.parseOrderBy("created_at DESC; DROP TABLE x"));
-        assertEquals("created_at DESC, id ASC", SqlIdentifiers.formatOrderBySql("created_at DESC, id ASC"));
+        assertEquals("\"created_at\" DESC, \"id\" ASC", SqlIdentifiers.formatOrderBySql("created_at DESC, id ASC"));
     }
 
     @Test

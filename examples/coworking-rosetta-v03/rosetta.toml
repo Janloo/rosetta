@@ -1,0 +1,3 @@
+name = "coworking-rosetta-v03"
+version = "0.3.0"
+entry = "src/app.ros"

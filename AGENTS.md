@@ -17,8 +17,9 @@
 To avoid saturating conversation context across sessions, read files in this exact order when starting a task:
 
 1. [`PROJECT-STATE.md`](PROJECT-STATE.md) — Current milestone status, frozen architectural decisions (`DEC-01`..`DEC-08`), KPI scoreboard, and active next step.
-2. [`docs/analisi/01-analisi-rosetta-v0.1.md`](docs/analisi/01-analisi-rosetta-v0.1.md) — Complete formal analysis, 4-construct model, Causal Error Architecture, Polyglot Bridge spec, and `Bench-01` / `RealWorld` benchmark specifications.
-3. Update `PROJECT-STATE.md` at the completion of every milestone or measurable benchmark run.
+2. [`skills/rosetta/SKILL.md`](skills/rosetta/SKILL.md) — Official Rosetta v0.3 language & toolchain primer for AI agents (always read before writing `.ros` modules; use `rosettac ports --json` for the live port catalog).
+3. [`docs/analisi/01-analisi-rosetta-v0.1.md`](docs/analisi/01-analisi-rosetta-v0.1.md) — Complete formal analysis, 4-construct model, Causal Error Architecture, Polyglot Bridge spec, and `Bench-01` / `RealWorld` benchmark specifications.
+4. Update `PROJECT-STATE.md` at the completion of every milestone or measurable benchmark run.
 
 ---
 

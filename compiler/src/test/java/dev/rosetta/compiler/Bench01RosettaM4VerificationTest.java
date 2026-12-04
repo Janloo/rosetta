@@ -214,9 +214,9 @@ class Bench01RosettaM4VerificationTest {
         assertEquals(7, parsed.artifacts().size());
 
         CompiledJvmUnit m4Unit = compiler.compileToJvm("bench01_m4.ros", m4OnDisk);
-        assertTrue(m4Unit.ddlSql().contains("currency VARCHAR(3) NOT NULL"), "Expected VARCHAR(3) for Currency:\n" + m4Unit.ddlSql());
-        assertTrue(m4Unit.ddlSql().contains("status VARCHAR(16) NOT NULL"), "Expected VARCHAR(16) for RecordStatus:\n" + m4Unit.ddlSql());
-        assertTrue(m4Unit.ddlSql().contains("CONSTRAINT ck_records_currency CHECK (currency IN ('EUR', 'USD', 'GBP'))"));
+        assertTrue(m4Unit.ddlSql().contains("\"currency\" VARCHAR(3) NOT NULL"), "Expected VARCHAR(3) for Currency:\n" + m4Unit.ddlSql());
+        assertTrue(m4Unit.ddlSql().contains("\"status\" VARCHAR(16) NOT NULL"), "Expected VARCHAR(16) for RecordStatus:\n" + m4Unit.ddlSql());
+        assertTrue(m4Unit.ddlSql().contains("CONSTRAINT \"ck_records_currency\" CHECK (\"currency\" IN ('EUR', 'USD', 'GBP'))"));
 
         // Verify all new NodePatchEngine ops in isolation (alias/block upsert_schema, update_artifact_caps, replace_emit)
         String customPatches = """

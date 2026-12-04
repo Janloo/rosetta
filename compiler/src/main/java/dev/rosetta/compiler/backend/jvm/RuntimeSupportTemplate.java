@@ -7,6 +7,7 @@ import dev.rosetta.runtime.core.FieldViolation;
 import dev.rosetta.runtime.core.Opt;
 import dev.rosetta.runtime.core.Outcome;
 import dev.rosetta.runtime.core.PageResult;
+import dev.rosetta.runtime.core.RosettaRecord;
 import dev.rosetta.runtime.core.SchemaDescriptor;
 import dev.rosetta.runtime.core.StrictJsonCodec;
 import dev.rosetta.runtime.core.Unit;
@@ -264,6 +265,14 @@ public final class RuntimeSupportTemplate {
             return mapHttpBindErr(err);
         }
         return Outcome.ok(out.unwrap().bodyMap());
+    }
+
+    public static Outcome<Object> httpParseBody(EvidenceVector ports, Object triggerInput) {
+        Outcome<Unit> out = ports.http().parseBody(triggerInput);
+        if (out instanceof Outcome.Err<Unit> err) {
+            return mapHttpBindErr(err);
+        }
+        return Outcome.ok(Unit.INSTANCE);
     }
 
     private static Outcome<Object> mapHttpBindErr(Outcome.Err<?> err) {
@@ -680,6 +689,60 @@ public final class RuntimeSupportTemplate {
         return Outcome.ok(out.unwrap());
     }
 
+    public static Outcome<Object> dbSumInt(
+            EvidenceVector ports,
+            Object txOrNull,
+            Object tableObj,
+            Object colObj,
+            Object filterObj
+    ) {
+        Map<String, Object> dbFilter = toDbRow(Values.asMap(filterObj), null);
+        Outcome<Integer> out = ports.db().sumInt(
+                txOrNull, Values.asString(tableObj), camelToSnake(Values.asString(colObj)), dbFilter);
+        if (out instanceof Outcome.Err<Integer> err) {
+            return normalizeDbErr(err, true);
+        }
+        return Outcome.ok(out.unwrap());
+    }
+
+    public static Outcome<Object> dbSumDec(
+            EvidenceVector ports,
+            Object txOrNull,
+            Object tableObj,
+            Object colObj,
+            Object filterObj
+    ) {
+        Map<String, Object> dbFilter = toDbRow(Values.asMap(filterObj), null);
+        Outcome<BigDecimal> out = ports.db().sumDec(
+                txOrNull, Values.asString(tableObj), camelToSnake(Values.asString(colObj)), dbFilter);
+        if (out instanceof Outcome.Err<BigDecimal> err) {
+            return normalizeDbErr(err, true);
+        }
+        return Outcome.ok(out.unwrap());
+    }
+
+    public static Outcome<Object> dbUpsert(
+            EvidenceVector ports,
+            Object txOrNull,
+            Object tableObj,
+            Object conflictColObj,
+            Object rowObj,
+            SchemaDescriptor schema,
+            boolean checkArmWired
+    ) {
+        Map<String, Object> dbRow = toDbRow(Values.asMap(rowObj), schema);
+        Outcome<Map<String, Object>> out = ports.db().upsert(
+                txOrNull,
+                Values.asString(tableObj),
+                camelToSnake(Values.asString(conflictColObj)),
+                dbRow
+        );
+        if (out instanceof Outcome.Err<Map<String, Object>> err) {
+            return normalizeDbErr(err, checkArmWired);
+        }
+        return Outcome.ok(fromDbRow(out.unwrap(), schema));
+    }
+
     public static Outcome<Object> dbDistinctStrings(
             EvidenceVector ports,
             Object tableObj,
@@ -975,6 +1038,18 @@ public final class RuntimeSupportTemplate {
                 out.put(camel, coerceScalar(raw, fd));
             }
         }
+        java.util.Set<String> internalFields = null;
+        for (FieldDescriptor fd : schema.fields()) {
+            if (fd.internal()) {
+                if (internalFields == null) {
+                    internalFields = new java.util.LinkedHashSet<>();
+                }
+                internalFields.add(fd.name());
+            }
+        }
+        if (internalFields != null && !internalFields.isEmpty()) {
+            return new RosettaRecord(out, internalFields);
+        }
         return Collections.unmodifiableMap(out);
     }
 
@@ -988,6 +1063,9 @@ public final class RuntimeSupportTemplate {
         }
         if (kind == FieldKind.TIME) {
             return Values.asTime(raw);
+        }
+        if (kind == FieldKind.DATE) {
+            return Values.asString(raw);
         }
         if (kind == FieldKind.INT) {
             return Integer.valueOf(Values.asInt(raw));

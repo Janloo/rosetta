@@ -125,9 +125,13 @@ public final class CanonicalFormatter {
             sb.append(" {\n");
 
             if (art.trigger() instanceof TriggerAst.HttpTrigger http) {
-                sb.append("  on http ").append(http.method()).append(' ');
-                formatQuotedString(sb, http.pathPattern());
-                sb.append('\n');
+                if ("*".equals(http.method()) && "*".equals(http.pathPattern())) {
+                    sb.append("  on http fallback\n");
+                } else {
+                    sb.append("  on http ").append(http.method()).append(' ');
+                    formatQuotedString(sb, http.pathPattern());
+                    sb.append('\n');
+                }
             } else if (art.trigger() instanceof TriggerAst.CallTrigger call) {
                 sb.append("  on call(");
                 formatParamList(sb, call.params());

@@ -309,6 +309,18 @@ public final class PrivacyScrubber {
             String key = e.getKey();
             Sensitivity sens = lookupFieldSensitivity(key, key, sensitivities);
             if (isHeaders && SECRET_HTTP_HEADERS.contains(key.toLowerCase(Locale.ROOT))) {
+                if (forCapsule && "authorization".equalsIgnoreCase(key) && e.getValue() != null) {
+                    String trimmed = e.getValue().trim();
+                    String lower = trimmed.toLowerCase(Locale.ROOT);
+                    if (lower.startsWith("bearer ")) {
+                        out.put(key, "Bearer " + REDACTED);
+                        continue;
+                    }
+                    if (lower.startsWith("token ")) {
+                        out.put(key, "Token " + REDACTED);
+                        continue;
+                    }
+                }
                 sens = Sensitivity.SECRET;
             }
             Object scrubbed = scrubRecursive(e.getValue(), key, sens, sensitivities, forCapsule);

@@ -33,20 +33,25 @@ public final class SqlDdlSynthesizer {
         return sb.toString();
     }
 
+    private static String q(String ident) {
+        return "\"" + ident + "\"";
+    }
+
     private static void appendCreateTable(StringBuilder sb, HirType.RecordType rec) {
         String table = rec.tableName().toLowerCase(Locale.ROOT);
-        sb.append("CREATE TABLE IF NOT EXISTS ").append(table).append(" (\n");
+        sb.append("CREATE TABLE IF NOT EXISTS ").append(q(table)).append(" (\n");
 
         List<String> lines = new ArrayList<>();
         List<String> constraints = new ArrayList<>();
 
         for (FieldSpec field : rec.fields()) {
             String col = camelToSnake(field.name());
+            String qCol = q(col);
             boolean nullable = field.type() instanceof HirType.OptType;
             HirType coreType = nullable ? ((HirType.OptType) field.type()).element() : field.type();
 
             StringBuilder colDef = new StringBuilder("  ")
-                    .append(col)
+                    .append(qCol)
                     .append(' ')
                     .append(sqlColumnType(coreType));
 
@@ -64,32 +69,32 @@ public final class SqlDdlSynthesizer {
             lines.add(colDef.toString());
 
             if (field.uniqueConstraint() != null && !field.uniqueConstraint().isBlank()) {
-                constraints.add("  CONSTRAINT " + field.uniqueConstraint().toLowerCase(Locale.ROOT)
-                        + " UNIQUE (" + col + ")");
+                constraints.add("  CONSTRAINT " + q(field.uniqueConstraint().toLowerCase(Locale.ROOT))
+                        + " UNIQUE (" + qCol + ")");
             }
 
-            String checkExpr = buildCheckPredicate(col, coreType);
+            String checkExpr = buildCheckPredicate(qCol, coreType);
             if (checkExpr != null) {
-                constraints.add("  CONSTRAINT ck_" + table + "_" + col + " CHECK (" + checkExpr + ")");
+                constraints.add("  CONSTRAINT " + q("ck_" + table + "_" + col) + " CHECK (" + checkExpr + ")");
             }
         }
 
         if ("follows".equals(table) && rec.field("followerId") != null && rec.field("followedId") != null) {
-            constraints.add("  CONSTRAINT uq_follows_pair UNIQUE (follower_id, followed_id)");
+            constraints.add("  CONSTRAINT \"uq_follows_pair\" UNIQUE (\"follower_id\", \"followed_id\")");
         }
         if ("favorites".equals(table) && rec.field("userId") != null && rec.field("articleId") != null) {
-            constraints.add("  CONSTRAINT uq_favorites_pair UNIQUE (user_id, article_id)");
+            constraints.add("  CONSTRAINT \"uq_favorites_pair\" UNIQUE (\"user_id\", \"article_id\")");
         }
 
         lines.addAll(constraints);
         sb.append(String.join(",\n", lines));
         sb.append("\n);\n");
         if (rec.field("status") != null && rec.field("createdAt") != null && rec.field("id") != null) {
-            sb.append("CREATE INDEX IF NOT EXISTS idx_")
-                    .append(table)
-                    .append("_status_created ON ")
-                    .append(table)
-                    .append(" (status, created_at DESC, id ASC);\n");
+            sb.append("CREATE INDEX IF NOT EXISTS ")
+                    .append(q("idx_" + table + "_status_created"))
+                    .append(" ON ")
+                    .append(q(table))
+                    .append(" (\"status\", \"created_at\" DESC, \"id\" ASC);\n");
         }
     }
 
@@ -105,6 +110,7 @@ public final class SqlDdlSynthesizer {
                 case DEC -> "DECIMAL(19, 4)";
                 case BOOL -> "BOOLEAN";
                 case TIME -> "TIMESTAMP WITH TIME ZONE";
+                case DATE -> "VARCHAR(10)";
                 case BYTES -> "BYTEA";
                 default -> "TEXT";
             };

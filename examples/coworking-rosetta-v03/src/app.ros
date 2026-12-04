@@ -1,0 +1,196 @@
+module coworking
+
+schema RoomCode = str(3..16, ~"^[A-Z][A-Z0-9-]*$")
+schema Email = str(3..254, ~"^[A-Za-z0-9._+-]+@[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)+$")
+
+@table("rooms")
+schema Room {
+  @pk id: uuid,
+  @unique("uq_rooms_code") code: RoomCode,
+  name: str(1..80),
+  capacity: int(1..500),
+  active: bool = true,
+  @internal version: int(>=1) = 1,
+  createdAt: time
+}
+
+@table("bookings")
+schema Booking {
+  @pk id: uuid,
+  roomId: uuid,
+  day: date,
+  memberEmail: Email,
+  seats: int(1..500),
+  note: opt[str(0..200)],
+  createdAt: time
+}
+
+@open
+schema CreateRoomReq {
+  code: RoomCode,
+  name: str(1..80),
+  capacity: int(1..500)
+}
+
+@open
+schema CreateBookingReq {
+  day: date,
+  memberEmail: Email,
+  seats: int(1..500),
+  note: opt[str(0..200)]
+}
+
+@open
+schema ListRoomsQuery {
+  page: int(0..1000000) = 0,
+  size: int(1..100) = 20
+}
+
+@open
+schema ListBookingsQuery {
+  page: int(0..1000000) = 0,
+  size: int(1..100) = 20,
+  day: opt[date]
+}
+
+policy Std {
+  | BadRequest(msg) -> Http.fail(400, "MALFORMED_JSON", "BAD_REQUEST", msg, [])
+  | Invalid(errors) -> Http.fail(422, "VALIDATION_FAILED", "VALIDATION", "Validation failed", errors)
+  | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database error", [])
+}
+
+policy PathId400 {
+  | BadRequest(msg) -> Http.fail(400, "INVALID_ID", "BAD_REQUEST", "Invalid UUID path parameter", [])
+  | Invalid(errors) -> Http.fail(400, "INVALID_ID", "BAD_REQUEST", "Invalid UUID path parameter", [])
+}
+
+policy RoomNotFound {
+  | NotFound -> Http.fail(404, "ROOM_NOT_FOUND", "NOT_FOUND", "Room not found", [])
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/api/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact Http.Fallback [Http] -> HttpOut {
+  on http fallback
+  emit Http.fail(404, "NOT_FOUND", "NOT_FOUND", "Endpoint not found", [])
+}
+
+artifact Room.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/rooms"
+  use policy Std
+  body = Http.bind[CreateRoomReq]("body")
+  id = Id.uuid()
+  now = Clock.now()
+  saved = Db.insert[Room]("rooms", {id: id, code: body.code, name: body.name, capacity: body.capacity, active: true, version: 1, createdAt: now})
+    | Unique(c) -> Http.fail(409, "ROOM_CODE_EXISTS", "CONFLICT", "Room code already exists", [])
+  emit Http.reply(201, saved, {Location: "/api/rooms/" + id})
+}
+
+artifact Room.List [Http, Db] -> HttpOut {
+  on http GET "/api/rooms"
+  use policy Std
+  q = Http.bind[ListRoomsQuery]("query")
+  pageOut = Db.queryPage[Room]("rooms", {}, "code ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Room.Get [Http, Db] -> HttpOut {
+  on http GET "/api/rooms/{roomId}"
+  use policy Std, RoomNotFound
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  room = Db.get[Room]("rooms", roomId)
+  emit Http.reply(200, room)
+}
+
+artifact Room.Deactivate [Http, Db] -> HttpOut {
+  on http POST "/api/rooms/{roomId}/deactivate"
+  use policy Std, RoomNotFound
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  room = Db.get[Room]("rooms", roomId)
+  upd = Db.updateBy[Room]("rooms", roomId, {active: false})
+  emit Http.reply(200, upd)
+}
+
+artifact Room.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/rooms/{roomId}"
+  use policy Std, RoomNotFound
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  tx = Db.txBegin()
+  room = Db.get[Room](tx, "rooms", roomId)
+  cnt = Db.count(tx, "bookings", {roomId: roomId})
+  noBookings = guard cnt == 0 else RoomHasBookings
+    | RoomHasBookings -> Http.fail(409, "ROOM_HAS_BOOKINGS", "CONFLICT", "Room has existing bookings", [])
+  del = Db.deleteById(tx, "rooms", roomId)
+  done = Db.txCommit(tx)
+  emit Http.empty(204)
+}
+
+artifact Booking.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/rooms/{roomId}/bookings"
+  use policy Std, RoomNotFound
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  parsed = Http.parseBody()
+  existsRoom = Db.get[Room]("rooms", roomId)
+  body = Http.bind[CreateBookingReq]("body")
+  id = Id.uuid()
+  now = Clock.now()
+  tx = Db.txBegin()
+  room = Db.get[Room](tx, "rooms", roomId)
+  isActive = guard room.active else RoomInactive
+    | RoomInactive -> Http.fail(409, "ROOM_INACTIVE", "CONFLICT", "Room is inactive", [])
+  used = Db.sumInt(tx, "bookings", "seats", {roomId: roomId, day: body.day})
+  hasCap = guard used + body.seats <= room.capacity else CapacityExceeded
+    | CapacityExceeded -> Http.fail(409, "CAPACITY_EXCEEDED", "CONFLICT", "Room capacity exceeded for this day", [])
+  locked = Db.updateOptimistic[Room](tx, "rooms", roomId, room.version, {active: room.active})
+    | Conflict(v) -> Http.fail(409, "CONCURRENT_UPDATE", "CONFLICT", "Concurrent booking conflict", [])
+  saved = Db.insert[Booking](tx, "bookings", {id: id, roomId: roomId, day: body.day, memberEmail: body.memberEmail, seats: body.seats, note: body.note, createdAt: now})
+    | Unique(c) -> Http.fail(409, "CONCURRENT_UPDATE", "CONFLICT", "Concurrent booking conflict", [])
+  done = Db.txCommit(tx)
+    | DbIo(msg) -> Http.fail(409, "CONCURRENT_UPDATE", "CONFLICT", "Concurrent booking conflict", [])
+  emit Http.reply(201, saved, {Location: "/api/rooms/" + roomId + "/bookings/" + id})
+}
+
+artifact Booking.List [Http, Db] -> HttpOut {
+  on http GET "/api/rooms/{roomId}/bookings"
+  use policy Std, RoomNotFound
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  room = Db.get[Room]("rooms", roomId)
+  q = Http.bind[ListBookingsQuery]("query")
+  pageOut = Db.queryPage[Booking]("bookings", {roomId: roomId, day: q.day}, "day ASC, member_email ASC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Booking.Cancel [Http, Db] -> HttpOut {
+  on http DELETE "/api/rooms/{roomId}/bookings/{bookingId}"
+  use policy Std
+  roomId = Http.bind[uuid]("path.roomId")
+    | @PathId400
+  bookingId = Http.bind[uuid]("path.bookingId")
+    | @PathId400
+  room = Db.get[Room]("rooms", roomId)
+    | NotFound -> Http.fail(404, "ROOM_NOT_FOUND", "NOT_FOUND", "Room not found", [])
+  booking = Db.get[Booking]("bookings", bookingId)
+    | NotFound -> Http.fail(404, "BOOKING_NOT_FOUND", "NOT_FOUND", "Booking not found", [])
+  sameRoom = guard booking.roomId == roomId else WrongRoom
+    | WrongRoom -> Http.fail(404, "BOOKING_NOT_FOUND", "NOT_FOUND", "Booking not found in this room", [])
+  del = Db.deleteById("bookings", bookingId)
+    | NotFound -> Http.fail(404, "BOOKING_NOT_FOUND", "NOT_FOUND", "Booking not found", [])
+  emit Http.empty(204)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve *
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}

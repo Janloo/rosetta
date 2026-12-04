@@ -1,0 +1,112 @@
+module inventory
+
+schema Sku = str(1..32, ~"^[A-Z0-9-]+$")
+
+@table("items")
+schema Item {
+  @pk id: uuid,
+  @unique("uq_items_sku") sku: Sku,
+  name: str(1..80, ~"^.*\\S.*$"),
+  stock: int(>=0) = 0,
+  version: int(>=1) = 1,
+  createdAt: time,
+  updatedAt: time
+}
+
+@open
+schema CreateItemReq = pick[Item, sku, name, stock]
+
+@open
+schema ReserveReq {
+  qty: int(1..1000),
+  expectedVersion: int(>=1)
+}
+
+@open
+schema ListQuery {
+  page: int(>=0) = 0,
+  size: int(1..100) = 20
+}
+
+policy Std {
+  | BadRequest(msg) -> Http.fail(400, "BAD_REQUEST", "CONTRACT", msg, [])
+  | Invalid(errors) -> Http.fail(422, "VALIDATION_ERROR", "VALIDATION", "Validation failed", errors)
+  | DbIo(msg) -> Http.fail(500, "INTERNAL_ERROR", "INTERNAL", "Database error", [])
+}
+
+policy ItemErrors {
+  | NotFound -> Http.fail(404, "ITEM_NOT_FOUND", "NOT_FOUND", "Item not found", [])
+  | Conflict(actualVer) -> Http.fail(409, "OPTIMISTIC_LOCK_CONFLICT", "CONCURRENCY", "Item was modified concurrently", [])
+}
+
+policy Unique409(code: str, msg: str) {
+  | Unique(constraint) -> Http.fail(409, code, "DB_CONSTRAINT", msg, [])
+}
+
+artifact Health.Check [Http] -> HttpOut {
+  on http GET "/health"
+  emit Http.reply(200, {status: "UP"})
+}
+
+artifact Http.Fallback [Http] -> HttpOut {
+  on http fallback
+  emit Http.fail(404, "NOT_FOUND", "NOT_FOUND", "Endpoint not found", [])
+}
+
+artifact Item.Create [Http, Db, Clock, Id] -> HttpOut {
+  on http POST "/api/items"
+  use policy Std, Unique409("DUPLICATE_SKU", "SKU already exists")
+  body = Http.bind[CreateItemReq]("body")
+  id = Id.uuid()
+  now = Clock.now()
+  saved = Db.insert[Item]("items", {id: id, sku: body.sku, name: body.name, stock: body.stock, version: 1, createdAt: now, updatedAt: now})
+  emit Http.reply(201, saved)
+}
+
+artifact Item.List [Http, Db] -> HttpOut {
+  on http GET "/api/items"
+  use policy Std
+  q = Http.bind[ListQuery]("query")
+  pageOut = Db.queryPage[Item]("items", {}, "created_at DESC, id ASC", q.page, q.size)
+  emit Http.reply(200, pageOut)
+}
+
+artifact Item.Get [Http, Db] -> HttpOut {
+  on http GET "/api/items/{id}"
+  use policy Std, ItemErrors
+  id = Http.bind[uuid]("path.id")
+  item = Db.get[Item]("items", id)
+  emit Http.reply(200, item)
+}
+
+artifact Item.Reserve [Http, Db, Clock] -> HttpOut {
+  on http POST "/api/items/{id}/reserve"
+  use policy Std, ItemErrors
+  id = Http.bind[uuid]("path.id")
+  body = Http.bind[ReserveReq]("body")
+  now = Clock.now()
+  tx = Db.txBegin()
+  cur = Db.get[Item](tx, "items", id)
+  enough = guard cur.stock >= body.qty else OutOfStock
+    | OutOfStock -> Http.fail(409, "INSUFFICIENT_STOCK", "INVARIANT", "Not enough stock", [])
+  upd = Db.updateOptimistic[Item](tx, "items", id, body.expectedVersion, {stock: cur.stock - body.qty, updatedAt: now})
+  committed = Db.txCommit(tx)
+  emit Http.reply(200, upd)
+}
+
+artifact Item.Delete [Http, Db] -> HttpOut {
+  on http DELETE "/api/items/{id}"
+  use policy Std, ItemErrors
+  id = Http.bind[uuid]("path.id")
+  del = Db.deleteById("items", id)
+  emit Http.empty(204)
+}
+
+topology Prod {
+  target "jvm:21"
+  serve *
+  bind Http = JvmHttp()
+  bind Db = JdbcDb()
+  bind Clock = SysClock()
+  bind Id = RandomUuid()
+}

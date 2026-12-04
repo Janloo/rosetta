@@ -1,0 +1,6 @@
+module = "expenseflow_rosetta"
+version = "0.2.0"
+entry = "src/expenseflow.ros"
+target = "jvm:21"
+output = "build/expenseflow-rosetta-v2.jar"
+schema = "schema.sql"

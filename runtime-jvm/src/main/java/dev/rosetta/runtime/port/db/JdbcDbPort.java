@@ -40,9 +40,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class JdbcDbPort implements DbPort {
 
-    public static final String ENV_DB_URL = "BENCH01_DB_URL";
-    public static final String ENV_DB_USER = "BENCH01_DB_USER";
-    public static final String ENV_DB_PASSWORD = "BENCH01_DB_PASSWORD";
+    public static final String ENV_DB_URL = "ROSETTA_DB_URL";
+    public static final String ENV_DB_USER = "ROSETTA_DB_USER";
+    public static final String ENV_DB_PASSWORD = "ROSETTA_DB_PASSWORD";
+    public static final String LEGACY_ENV_DB_URL = "BENCH01_DB_URL";
+    public static final String LEGACY_ENV_DB_USER = "BENCH01_DB_USER";
+    public static final String LEGACY_ENV_DB_PASSWORD = "BENCH01_DB_PASSWORD";
 
     private static final String DEFAULT_H2_URL =
             "jdbc:h2:mem:rosetta;MODE=PostgreSQL;DATABASE_TO_LOWER=TRUE;DEFAULT_NULL_ORDERING=HIGH;LOCK_TIMEOUT=10000;DB_CLOSE_DELAY=-1";
@@ -83,10 +86,13 @@ public final class JdbcDbPort implements DbPort {
     }
 
     public static JdbcDbPort fromEnv(String ddlSql) {
-        String url = envOrDefault(ENV_DB_URL, DEFAULT_H2_URL);
-        String user = envOrDefault(ENV_DB_USER, "sa");
-        String pass = System.getenv(ENV_DB_PASSWORD) != null ? System.getenv(ENV_DB_PASSWORD) : "";
-        return create(url, user, pass, ddlSql);
+        String url = envOrFallback(ENV_DB_URL, LEGACY_ENV_DB_URL, DEFAULT_H2_URL);
+        String user = envOrFallback(ENV_DB_USER, LEGACY_ENV_DB_USER, "sa");
+        String pass = System.getenv(ENV_DB_PASSWORD);
+        if (pass == null) {
+            pass = System.getenv(LEGACY_ENV_DB_PASSWORD);
+        }
+        return create(url, user, pass != null ? pass : "", ddlSql);
     }
 
     public DataSource dataSource() {
@@ -155,14 +161,14 @@ public final class JdbcDbPort implements DbPort {
             vals.add(entry.getValue());
         }
 
-        StringBuilder sql = new StringBuilder("INSERT INTO ").append(table).append(" (");
+        StringBuilder sql = new StringBuilder("INSERT INTO ").append(SqlIdentifiers.quote(table, "table")).append(" (");
         StringBuilder placeholders = new StringBuilder();
         for (int i = 0; i < cols.size(); i++) {
             if (i > 0) {
                 sql.append(", ");
                 placeholders.append(", ");
             }
-            sql.append(cols.get(i));
+            sql.append(SqlIdentifiers.quote(cols.get(i), "column"));
             placeholders.append('?');
         }
         sql.append(") VALUES (").append(placeholders).append(')');
@@ -224,7 +230,7 @@ public final class JdbcDbPort implements DbPort {
         if (unwrapped == null) {
             return notFoundBy(table, col, "null");
         }
-        String sql = "SELECT * FROM " + table + " WHERE " + col + " = ?";
+        String sql = "SELECT * FROM " + SqlIdentifiers.quote(table, "table") + " WHERE " + SqlIdentifiers.quote(col, "column") + " = ?";
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -267,8 +273,9 @@ public final class JdbcDbPort implements DbPort {
         List<Object> filterVals = new ArrayList<>();
         String where = buildWhereClause(eqFilters, filterVals);
 
-        String countSql = "SELECT COUNT(*) FROM " + table + where;
-        String pageSql = "SELECT * FROM " + table + where + " ORDER BY " + orderSql + " LIMIT ? OFFSET ?";
+        String qTable = SqlIdentifiers.quote(table, "table");
+        String countSql = "SELECT COUNT(*) FROM " + qTable + where;
+        String pageSql = "SELECT * FROM " + qTable + where + " ORDER BY " + orderSql + " LIMIT ? OFFSET ?";
 
         try (Connection conn = dataSource.getConnection()) {
             long totalItems;
@@ -316,7 +323,7 @@ public final class JdbcDbPort implements DbPort {
         String orderSql = SqlIdentifiers.formatOrderBySql(orderByClause);
         List<Object> filterVals = new ArrayList<>();
         String where = buildWhereClause(eqFilters, filterVals);
-        String sql = "SELECT * FROM " + table + where + " ORDER BY " + orderSql;
+        String sql = "SELECT * FROM " + SqlIdentifiers.quote(table, "table") + where + " ORDER BY " + orderSql;
 
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
@@ -366,11 +373,11 @@ public final class JdbcDbPort implements DbPort {
             vals.add(e.getValue());
         }
 
-        StringBuilder sql = new StringBuilder("UPDATE ").append(table).append(" SET ");
+        StringBuilder sql = new StringBuilder("UPDATE ").append(SqlIdentifiers.quote(table, "table")).append(" SET ");
         for (int i = 0; i < cols.size(); i++) {
-            sql.append(cols.get(i)).append(" = ?, ");
+            sql.append(SqlIdentifiers.quote(cols.get(i), "column")).append(" = ?, ");
         }
-        sql.append("version = version + 1 WHERE id = ? AND version = ?");
+        sql.append("\"version\" = \"version\" + 1 WHERE \"id\" = ? AND \"version\" = ?");
 
         JdbcTxHandle externalTx = extractTx(txOrNull);
         if (externalTx != null) {
@@ -443,7 +450,7 @@ public final class JdbcDbPort implements DbPort {
             UUID id,
             int expectedVersion
     ) throws SQLException {
-        String sql = "SELECT version FROM " + table + " WHERE id = ?";
+        String sql = "SELECT \"version\" FROM " + SqlIdentifiers.quote(table, "table") + " WHERE \"id\" = ?";
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, id.toString());
             try (ResultSet rs = ps.executeQuery()) {
@@ -493,14 +500,14 @@ public final class JdbcDbPort implements DbPort {
             return getById(txOrNull, table, id, false);
         }
 
-        StringBuilder sql = new StringBuilder("UPDATE ").append(table).append(" SET ");
+        StringBuilder sql = new StringBuilder("UPDATE ").append(SqlIdentifiers.quote(table, "table")).append(" SET ");
         for (int i = 0; i < cols.size(); i++) {
             if (i > 0) {
                 sql.append(", ");
             }
-            sql.append(cols.get(i)).append(" = ?");
+            sql.append(SqlIdentifiers.quote(cols.get(i), "column")).append(" = ?");
         }
-        sql.append(" WHERE id = ?");
+        sql.append(" WHERE \"id\" = ?");
 
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
@@ -533,7 +540,7 @@ public final class JdbcDbPort implements DbPort {
     public Outcome<Boolean> deleteById(Object txOrNull, String table, UUID id) {
         SqlIdentifiers.requireValidIdentifier(table, "table");
         Objects.requireNonNull(id, "id");
-        String sql = "DELETE FROM " + table + " WHERE id = ?";
+        String sql = "DELETE FROM " + SqlIdentifiers.quote(table, "table") + " WHERE \"id\" = ?";
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -560,7 +567,7 @@ public final class JdbcDbPort implements DbPort {
         SqlIdentifiers.requireValidIdentifier(table, "table");
         List<Object> filterVals = new ArrayList<>();
         String where = buildWhereClause(eqFilters, filterVals);
-        String sql = "DELETE FROM " + table + where;
+        String sql = "DELETE FROM " + SqlIdentifiers.quote(table, "table") + where;
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -595,8 +602,11 @@ public final class JdbcDbPort implements DbPort {
         Object lv = unwrapOpt(leftVal);
         Object rv = unwrapOpt(rightVal);
 
-        String checkSql = "SELECT 1 FROM " + joinTable + " WHERE " + lCol + " = ? AND " + rCol + " = ?";
-        String insertSql = "INSERT INTO " + joinTable + " (id, " + lCol + ", " + rCol + ", created_at) VALUES (?, ?, ?, ?)";
+        String qJoin = SqlIdentifiers.quote(joinTable, "joinTable");
+        String qLeft = SqlIdentifiers.quote(lCol, "leftCol");
+        String qRight = SqlIdentifiers.quote(rCol, "rightCol");
+        String checkSql = "SELECT 1 FROM " + qJoin + " WHERE " + qLeft + " = ? AND " + qRight + " = ?";
+        String insertSql = "INSERT INTO " + qJoin + " (\"id\", " + qLeft + ", " + qRight + ", \"created_at\") VALUES (?, ?, ?, ?)";
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -646,7 +656,8 @@ public final class JdbcDbPort implements DbPort {
         Object lv = unwrapOpt(leftVal);
         Object rv = unwrapOpt(rightVal);
 
-        String sql = "DELETE FROM " + joinTable + " WHERE " + lCol + " = ? AND " + rCol + " = ?";
+        String sql = "DELETE FROM " + SqlIdentifiers.quote(joinTable, "joinTable")
+                + " WHERE " + SqlIdentifiers.quote(lCol, "leftCol") + " = ? AND " + SqlIdentifiers.quote(rCol, "rightCol") + " = ?";
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -677,7 +688,7 @@ public final class JdbcDbPort implements DbPort {
         }
         List<Object> filterVals = new ArrayList<>();
         String where = buildWhereClause(eqFilters, filterVals);
-        String sql = "SELECT 1 FROM " + table + where + " LIMIT 1";
+        String sql = "SELECT 1 FROM " + SqlIdentifiers.quote(table, "table") + where + " LIMIT 1";
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -704,7 +715,7 @@ public final class JdbcDbPort implements DbPort {
         SqlIdentifiers.requireValidIdentifier(table, "table");
         List<Object> filterVals = new ArrayList<>();
         String where = buildWhereClause(eqFilters, filterVals);
-        String sql = "SELECT COUNT(*) FROM " + table + where;
+        String sql = "SELECT COUNT(*) FROM " + SqlIdentifiers.quote(table, "table") + where;
         JdbcTxHandle activeTx = extractTx(txOrNull);
         Connection conn = null;
         try {
@@ -727,10 +738,96 @@ public final class JdbcDbPort implements DbPort {
     }
 
     @Override
+    public Outcome<Integer> sumInt(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        SqlIdentifiers.requireValidIdentifier(table, "table");
+        String col = SqlIdentifiers.requireValidIdentifier(column, "column");
+        List<Object> filterVals = new ArrayList<>();
+        String where = buildWhereClause(eqFilters, filterVals);
+        String sql = "SELECT COALESCE(SUM(" + SqlIdentifiers.quote(col, "column") + "), 0) FROM "
+                + SqlIdentifiers.quote(table, "table") + where;
+        JdbcTxHandle activeTx = extractTx(txOrNull);
+        Connection conn = null;
+        try {
+            conn = activeTx != null ? activeTx.connection() : dataSource.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int i = 0; i < filterVals.size(); i++) {
+                    bindParam(ps, i + 1, filterVals.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    return Outcome.ok(rs.next() ? rs.getInt(1) : 0);
+                }
+            }
+        } catch (SQLException ex) {
+            return DbErrorMapper.map(ex, table);
+        } finally {
+            if (activeTx == null) {
+                closeQuietly(conn);
+            }
+        }
+    }
+
+    @Override
+    public Outcome<BigDecimal> sumDec(Object txOrNull, String table, String column, Map<String, Object> eqFilters) {
+        SqlIdentifiers.requireValidIdentifier(table, "table");
+        String col = SqlIdentifiers.requireValidIdentifier(column, "column");
+        List<Object> filterVals = new ArrayList<>();
+        String where = buildWhereClause(eqFilters, filterVals);
+        String sql = "SELECT COALESCE(SUM(" + SqlIdentifiers.quote(col, "column") + "), 0) FROM "
+                + SqlIdentifiers.quote(table, "table") + where;
+        JdbcTxHandle activeTx = extractTx(txOrNull);
+        Connection conn = null;
+        try {
+            conn = activeTx != null ? activeTx.connection() : dataSource.getConnection();
+            try (PreparedStatement ps = conn.prepareStatement(sql)) {
+                for (int i = 0; i < filterVals.size(); i++) {
+                    bindParam(ps, i + 1, filterVals.get(i));
+                }
+                try (ResultSet rs = ps.executeQuery()) {
+                    BigDecimal v = rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO;
+                    return Outcome.ok(v == null ? BigDecimal.ZERO : v);
+                }
+            }
+        } catch (SQLException ex) {
+            return DbErrorMapper.map(ex, table);
+        } finally {
+            if (activeTx == null) {
+                closeQuietly(conn);
+            }
+        }
+    }
+
+    @Override
+    public Outcome<Map<String, Object>> upsert(
+            Object txOrNull,
+            String table,
+            String conflictColumn,
+            Map<String, Object> row
+    ) {
+        SqlIdentifiers.requireValidIdentifier(table, "table");
+        String col = SqlIdentifiers.requireValidIdentifier(conflictColumn, "conflictColumn");
+        Object keyVal = unwrapOpt(row.get(col));
+        if (keyVal != null) {
+            Outcome<Map<String, Object>> existing = getBy(txOrNull, table, col, keyVal);
+            if (existing.isOk()) {
+                return existing;
+            }
+        }
+        Outcome<Map<String, Object>> inserted = insert(txOrNull, table, row);
+        if (inserted.isOk()) {
+            return inserted;
+        }
+        if (inserted instanceof Outcome.Err<Map<String, Object>> err && "Unique".equals(err.variant()) && keyVal != null) {
+            return getBy(txOrNull, table, col, keyVal);
+        }
+        return inserted;
+    }
+
+    @Override
     public Outcome<List<String>> distinctStrings(String table, String column) {
         SqlIdentifiers.requireValidIdentifier(table, "table");
         String col = SqlIdentifiers.requireValidIdentifier(column, "column");
-        String sql = "SELECT " + col + " FROM " + table + " WHERE " + col + " IS NOT NULL";
+        String qCol = SqlIdentifiers.quote(col, "column");
+        String sql = "SELECT " + qCol + " FROM " + SqlIdentifiers.quote(table, "table") + " WHERE " + qCol + " IS NOT NULL";
         TreeSet<String> sorted = new TreeSet<>();
         try (Connection conn = dataSource.getConnection();
              PreparedStatement ps = conn.prepareStatement(sql);
@@ -775,6 +872,7 @@ public final class JdbcDbPort implements DbPort {
         List<String> clauses = new ArrayList<>();
         for (Map.Entry<String, Object> e : eqFilters.entrySet()) {
             String col = SqlIdentifiers.requireValidIdentifier(e.getKey(), "filter column");
+            String qCol = SqlIdentifiers.quote(col, "filter column");
             Object unwrapped = unwrapOpt(e.getValue());
             if (unwrapped == null) {
                 continue;
@@ -782,20 +880,20 @@ public final class JdbcDbPort implements DbPort {
             if (unwrapped instanceof DbFilterPredicate pred) {
                 switch (pred) {
                     case DbFilterPredicate.ContainsTag ct -> {
-                        clauses.add(col + " LIKE ?");
+                        clauses.add(qCol + " LIKE ?");
                         outVals.add("%\"" + ct.tag().replace("\"", "\\\"") + "\"%");
                     }
                     case DbFilterPredicate.FavoritedByUsername fb -> {
-                        clauses.add(col + " IN (SELECT f.article_id FROM favorites f JOIN users u ON u.id = f.user_id WHERE u.username = ?)");
+                        clauses.add(qCol + " IN (SELECT f.\"article_id\" FROM \"favorites\" f JOIN \"users\" u ON u.\"id\" = f.\"user_id\" WHERE u.\"username\" = ?)");
                         outVals.add(fb.username());
                     }
                     case DbFilterPredicate.FollowedByUser fl -> {
-                        clauses.add(col + " IN (SELECT followed_id FROM follows WHERE follower_id = ?)");
+                        clauses.add(qCol + " IN (SELECT \"followed_id\" FROM \"follows\" WHERE \"follower_id\" = ?)");
                         outVals.add(fl.followerId().toString());
                     }
                 }
             } else {
-                clauses.add(col + " = ?");
+                clauses.add(qCol + " = ?");
                 outVals.add(unwrapped);
             }
         }
@@ -818,7 +916,7 @@ public final class JdbcDbPort implements DbPort {
             String idStr,
             boolean forUpdate
     ) throws SQLException {
-        String sql = "SELECT * FROM " + table + " WHERE id = ?" + (forUpdate ? " FOR UPDATE" : "");
+        String sql = "SELECT * FROM " + SqlIdentifiers.quote(table, "table") + " WHERE \"id\" = ?" + (forUpdate ? " FOR UPDATE" : "");
         try (PreparedStatement ps = conn.prepareStatement(sql)) {
             ps.setString(1, idStr);
             try (ResultSet rs = ps.executeQuery()) {
@@ -1019,9 +1117,13 @@ public final class JdbcDbPort implements DbPort {
         }
     }
 
-    private static String envOrDefault(String key, String fallback) {
-        String val = System.getenv(key);
-        return (val == null || val.isBlank()) ? fallback : val;
+    private static String envOrFallback(String primary, String legacy, String fallback) {
+        String val = System.getenv(primary);
+        if (val != null && !val.isBlank()) {
+            return val;
+        }
+        String leg = System.getenv(legacy);
+        return (leg == null || leg.isBlank()) ? fallback : leg;
     }
 
     private static final class JdbcTxHandle implements TxHandle {

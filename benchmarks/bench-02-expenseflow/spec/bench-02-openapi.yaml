@@ -1,0 +1,624 @@
+openapi: 3.1.0
+info:
+  title: "Bench-02: ExpenseFlow Black-Box Contract (v1 & v2)"
+  version: "0.2.0"
+  description: >-
+    Zero-any OpenAPI 3.1 contract for Milestone M7 out-of-sample benchmark comparing
+    Java 21 / Spring Boot 4.2, Python 3.14 / FastAPI, and Rosetta v0.2 (JVM + WASM).
+paths:
+  /health:
+    get:
+      operationId: healthCheck
+      responses:
+        "200":
+          description: Service healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+  /api/operators:
+    post:
+      operationId: registerOperator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RegisterOperatorRequest"
+      responses:
+        "201":
+          description: Operator registered (without iban or passwordHash)
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthOperatorResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "409":
+          $ref: "#/components/responses/ApiError"
+        "422":
+          $ref: "#/components/responses/ApiError"
+  /api/auth/login:
+    post:
+      operationId: loginOperator
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/LoginRequest"
+      responses:
+        "200":
+          description: Authenticated operator
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AuthOperatorResponse"
+        "400":
+          $ref: "#/components/responses/ApiError"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "422":
+          $ref: "#/components/responses/ApiError"
+  /api/cost-centers:
+    post:
+      operationId: createCostCenter
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateCostCenterRequest"
+      responses:
+        "201":
+          description: Cost center created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CostCenterResponse"
+        "401":
+          $ref: "#/components/responses/ApiError"
+        "403":
+          $ref: "#/components/responses/ApiError"
+        "409":
+          $ref: "#/components/responses/ApiError"
+        "422":
+          $ref: "#/components/responses/ApiError"
+    get:
+      operationId: listCostCenters
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: active
+          in: query
+          schema:
+            type: boolean
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated cost centers ordered by code ASC, id ASC
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CostCenterPageResponse"
+  /api/claims:
+    post:
+      operationId: createClaim
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreateClaimRequest"
+      responses:
+        "201":
+          description: Expense claim created in DRAFT
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimResponse"
+    get:
+      operationId: listClaims
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema:
+            $ref: "#/components/schemas/ClaimStatus"
+        - name: costCenterCode
+          in: query
+          schema:
+            type: string
+            minLength: 2
+            maxLength: 24
+        - name: claimantId
+          in: query
+          schema:
+            type: string
+            format: uuid
+        - name: page
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            maximum: 10000
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 100
+            default: 20
+      responses:
+        "200":
+          description: Paginated expense claims ordered by created_at DESC, id ASC
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimPageResponse"
+  /api/claims/{id}:
+    get:
+      operationId: getClaim
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Expense claim found
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimResponse"
+    put:
+      operationId: updateClaim
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/UpdateClaimRequest"
+      responses:
+        "200":
+          description: DRAFT claim updated via optimistic locking
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimResponse"
+  /api/claims/{id}/submit:
+    post:
+      operationId: submitClaim
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubmitClaimRequest"
+      responses:
+        "200":
+          description: Claim transitioned from DRAFT to SUBMITTED
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimResponse"
+  /api/claims/{id}/decide:
+    post:
+      operationId: decideClaim
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/DecideClaimRequest"
+      responses:
+        "200":
+          description: Claim decided (APPROVED or REJECTED) by distinct APPROVER
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ExpenseClaimResponse"
+  /api/claims/{id}/voucher:
+    post:
+      operationId: issueVoucher
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/IssueVoucherRequest"
+      responses:
+        "200":
+          description: Atomic voucher file written to disk
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/VoucherResponse"
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+  responses:
+    ApiError:
+      description: Sanitized error envelope (zero stacktrace, zero PII/IBAN/secret)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ApiErrorResponse"
+  schemas:
+    OperatorRole:
+      type: string
+      enum: [EMPLOYEE, APPROVER]
+    ExpenseCategory:
+      type: string
+      enum: [TRAVEL, MEALS, LODGING, HARDWARE, TRAINING]
+    ClaimStatus:
+      type: string
+      enum: [DRAFT, SUBMITTED, APPROVED, REJECTED]
+    DecisionAction:
+      type: string
+      enum: [APPROVE, REJECT]
+    VoucherFormat:
+      type: string
+      enum: [JSON, CSV]
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          enum: [UP]
+    RegisterOperatorRequest:
+      type: object
+      additionalProperties: false
+      required: [email, fullName, role, iban, password]
+      properties:
+        email:
+          type: string
+          minLength: 3
+          maxLength: 120
+        fullName:
+          type: string
+          minLength: 1
+          maxLength: 80
+        role:
+          $ref: "#/components/schemas/OperatorRole"
+        iban:
+          type: string
+          minLength: 15
+          maxLength: 34
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+    LoginRequest:
+      type: object
+      additionalProperties: false
+      required: [email, password]
+      properties:
+        email:
+          type: string
+          minLength: 3
+          maxLength: 120
+        password:
+          type: string
+          minLength: 8
+          maxLength: 128
+    AuthOperatorResponse:
+      type: object
+      additionalProperties: false
+      required: [id, email, fullName, role, token]
+      properties:
+        id:
+          type: string
+          format: uuid
+        email:
+          type: string
+        fullName:
+          type: string
+        role:
+          $ref: "#/components/schemas/OperatorRole"
+        token:
+          type: string
+    CreateCostCenterRequest:
+      type: object
+      additionalProperties: false
+      required: [code, name, maxClaimCents]
+      properties:
+        code:
+          type: string
+          minLength: 2
+          maxLength: 24
+        name:
+          type: string
+          minLength: 1
+          maxLength: 100
+        maxClaimCents:
+          type: integer
+          minimum: 100
+          maximum: 10000000
+        active:
+          type: boolean
+          default: true
+    CostCenterResponse:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, maxClaimCents, active, createdAt]
+      properties:
+        id:
+          type: string
+          format: uuid
+        code:
+          type: string
+        name:
+          type: string
+        maxClaimCents:
+          type: integer
+        active:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+    CostCenterPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/CostCenterResponse"
+        page:
+          type: integer
+        size:
+          type: integer
+        totalItems:
+          type: integer
+        totalPages:
+          type: integer
+    CreateClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [costCenterCode, title, category, amountCents]
+      properties:
+        costCenterCode:
+          type: string
+          minLength: 2
+          maxLength: 24
+        title:
+          type: string
+          minLength: 1
+          maxLength: 140
+        category:
+          $ref: "#/components/schemas/ExpenseCategory"
+        amountCents:
+          type: integer
+          minimum: 1
+          maximum: 10000000
+    UpdateClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [title, category, amountCents, expectedVersion]
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 140
+        category:
+          $ref: "#/components/schemas/ExpenseCategory"
+        amountCents:
+          type: integer
+          minimum: 1
+          maximum: 10000000
+        expectedVersion:
+          type: integer
+          minimum: 1
+    SubmitClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [expectedVersion]
+      properties:
+        expectedVersion:
+          type: integer
+          minimum: 1
+    DecideClaimRequest:
+      type: object
+      additionalProperties: false
+      required: [action, decisionNote, expectedVersion]
+      properties:
+        action:
+          $ref: "#/components/schemas/DecisionAction"
+        decisionNote:
+          type: string
+          minLength: 1
+          maxLength: 300
+        expectedVersion:
+          type: integer
+          minimum: 1
+    ExpenseClaimResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - claimantId
+        - costCenterId
+        - costCenterCode
+        - title
+        - category
+        - amountCents
+        - status
+        - approverId
+        - decisionNote
+        - version
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        claimantId:
+          type: string
+          format: uuid
+        costCenterId:
+          type: string
+          format: uuid
+        costCenterCode:
+          type: string
+        title:
+          type: string
+        category:
+          $ref: "#/components/schemas/ExpenseCategory"
+        amountCents:
+          type: integer
+        reimbursableCents:
+          type: integer
+        status:
+          $ref: "#/components/schemas/ClaimStatus"
+        approverId:
+          type: [string, "null"]
+        decisionNote:
+          type: [string, "null"]
+        version:
+          type: integer
+        voucherIssued:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    ExpenseClaimPageResponse:
+      type: object
+      additionalProperties: false
+      required: [items, page, size, totalItems, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ExpenseClaimResponse"
+        page:
+          type: integer
+        size:
+          type: integer
+        totalItems:
+          type: integer
+        totalPages:
+          type: integer
+    IssueVoucherRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        format:
+          $ref: "#/components/schemas/VoucherFormat"
+    VoucherResponse:
+      type: object
+      additionalProperties: false
+      required: [claimId, fileName, bytesWritten, generatedAt]
+      properties:
+        claimId:
+          type: string
+          format: uuid
+        format:
+          $ref: "#/components/schemas/VoucherFormat"
+        fileName:
+          type: string
+        bytesWritten:
+          type: integer
+        checksumSha256:
+          type: string
+          pattern: "^[0-9a-f]{64}$"
+        generatedAt:
+          type: string
+          format: date-time
+    FieldViolation:
+      type: object
+      additionalProperties: false
+      required: [field, message]
+      properties:
+        field:
+          type: string
+        message:
+          type: string
+    ApiErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [code, category, message, fieldErrors, timestamp, path]
+      properties:
+        code:
+          type: string
+        category:
+          type: string
+        message:
+          type: string
+        fieldErrors:
+          type: array
+          items:
+            $ref: "#/components/schemas/FieldViolation"
+        timestamp:
+          type: string
+          format: date-time
+        path:
+          type: string

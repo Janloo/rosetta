@@ -1,0 +1,1 @@
+{"op":"wire_error","artifact":"Claim.Voucher","node":"bytes","pattern":"FsIo(errno, msg)","handler":"Http.fail(503, \"VOUCHER_IO_ERROR\", \"FS_IO\", \"Failed writing voucher file\", [])"}

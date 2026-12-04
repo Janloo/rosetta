@@ -10,6 +10,7 @@ public enum FieldKind {
     BOOL,
     UUID,
     TIME,
+    DATE,
     BYTES,
     ENUM,
     RECORD,

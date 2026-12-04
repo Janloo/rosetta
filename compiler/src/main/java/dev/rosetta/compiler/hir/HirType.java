@@ -27,7 +27,7 @@ public sealed interface HirType permits
         HirType.TypeVar {
 
     enum PrimKind {
-        STR, INT, DEC, BOOL, UUID, TIME, BYTES, UNIT, ANY
+        STR, INT, DEC, BOOL, UUID, TIME, DATE, BYTES, UNIT, ANY
     }
 
     record RefinementSpec(
@@ -58,12 +58,24 @@ public sealed interface HirType permits
             Object defaultValue,
             Sensitivity sensitivity,
             boolean primaryKey,
-            String uniqueConstraint
+            String uniqueConstraint,
+            boolean internal
     ) {
         public FieldSpec {
             Objects.requireNonNull(name, "name");
             Objects.requireNonNull(type, "type");
             sensitivity = sensitivity == null ? Sensitivity.NONE : sensitivity;
+        }
+
+        public FieldSpec(
+                String name,
+                HirType type,
+                Object defaultValue,
+                Sensitivity sensitivity,
+                boolean primaryKey,
+                String uniqueConstraint
+        ) {
+            this(name, type, defaultValue, sensitivity, primaryKey, uniqueConstraint, false);
         }
 
         public boolean isRequired() {
@@ -132,11 +144,16 @@ public sealed interface HirType permits
             String name,
             String tableName,
             boolean linear,
+            boolean open,
             List<FieldSpec> fields,
             Map<String, FieldSpec> fieldsByName
     ) implements HirType {
+        public RecordType(String name, String tableName, boolean linear, boolean open, List<FieldSpec> fields) {
+            this(name, tableName, linear, open, fields, indexFields(fields));
+        }
+
         public RecordType(String name, String tableName, boolean linear, List<FieldSpec> fields) {
-            this(name, tableName, linear, fields, indexFields(fields));
+            this(name, tableName, linear, false, fields, indexFields(fields));
         }
 
         private static Map<String, FieldSpec> indexFields(List<FieldSpec> fields) {
@@ -179,6 +196,7 @@ public sealed interface HirType permits
     PrimType BOOL = new PrimType(PrimKind.BOOL);
     PrimType UUID = new PrimType(PrimKind.UUID);
     PrimType TIME = new PrimType(PrimKind.TIME);
+    PrimType DATE = new PrimType(PrimKind.DATE);
     PrimType BYTES = new PrimType(PrimKind.BYTES);
     PrimType UNIT = new PrimType(PrimKind.UNIT);
     PrimType ANY = new PrimType(PrimKind.ANY);

@@ -303,6 +303,9 @@ public final class RosettaLexer {
                             advance();
                         }
                     }
+                    case '.', 'd', 'D', 's', 'S', 'w', 'W', '-', '+', '*', '?', '(', ')', '[', ']', '{', '}', '^', '$', '|' -> {
+                        sb.append('\\').append(esc);
+                    }
                     default -> throw syntaxError(line, col, "valid_escape", "\\" + esc);
                 }
             } else {
